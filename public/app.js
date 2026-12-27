@@ -63,7 +63,7 @@ function showAuth(mode = 'login') {
     <button class="btn white" onclick="googleLogin()"><span style="font-weight:900;color:#4285F4">G</span>&nbsp; Continue with Google</button>
     ${googleConfigured ? '' : '<p class="small muted" style="margin-top:8px">Pehli baar setup kar rahe ho? Upar wala Google button dabao — 2-minute setup screen khulegi 👑</p>'}
     <div class="divider">or</div>
-    ${mode === 'register' ? '<label class="lbl" style="text-align:left">Display name</label><input id="auth-name" placeholder="Your Name">' : ''}
+    ${mode === 'register' ? '<label class="lbl" style="text-align:left">Display name</label><input id="auth-name" placeholder="Your Name"><label class="lbl" style="text-align:left">Gmail (optional — Google login isi account se link hoga)</label><input id="auth-email" type="email" placeholder="you@gmail.com" autocomplete="email">' : ''}
     <label class="lbl" style="text-align:left">Username</label>
     <input id="auth-user" placeholder="Enter Username" autocomplete="username">
     <label class="lbl" style="text-align:left">Password</label>
@@ -125,7 +125,7 @@ window.doLogin = async () => {
   catch (e) { toast(e.message); }
 };
 window.doRegister = async () => {
-  try { const d = await post('/api/auth/register', { username: $('#auth-user').value, password: $('#auth-pass').value, displayName: $('#auth-name').value }); me = d.user; saveSessionToken(d.sessionToken); afterLogin(); }
+  try { const d = await post('/api/auth/register', { username: $('#auth-user').value, password: $('#auth-pass').value, displayName: $('#auth-name').value, email: ($('#auth-email') || {}).value || '' }); me = d.user; saveSessionToken(d.sessionToken); afterLogin(); }
   catch (e) { toast(e.message); }
 };
 function saveSessionToken(t) { try { if (t && window.KingChat && KingChat.saveSession) KingChat.saveSession(t); } catch (_) {} }
@@ -797,7 +797,7 @@ window.helpSheet = () => sheet(`<h2 class="sec" style="margin-top:0">❓ Help</h
   • Google login set karna hai to log out karke "Continue with Google" dabao — setup screen khulegi.<br>
   • Dost ko add karne ke liye uska exact username chahiye.</p>`);
 window.aboutSheet = () => sheet(`<div class="center"><img src="/assets/logo.jpg" style="width:90px;height:90px;border-radius:24px;object-fit:cover">
-  <h2 class="sec">KING Chat v1.1.6 👑</h2><p class="muted">Connect • Chat • Share<br>Doston ke liye premium chat app.</p></div>`);
+  <h2 class="sec">KING Chat v1.1.7 👑</h2><p class="muted">Connect • Chat • Share<br>Doston ke liye premium chat app.</p></div>`);
 window.doLogout = async () => { await post('/api/auth/logout'); try { if (window.KingChat && KingChat.clearSession) KingChat.clearSession(); } catch (_) {} me = null; stopPolling(); showAuth(); toast('Log out ho gaya 👋'); };
 window.deleteAccount = () => sheet(`<h2 class="sec" style="margin-top:0;color:var(--red)">Delete Account?</h2>
   <p class="muted">Ye wapas nahi aayega. Pakka delete karna hai?</p>
