@@ -57,7 +57,7 @@ function setScreen(html, nav) { $('#app').innerHTML = html + (nav ? bottomNav(na
 function showAuth(mode = 'login') {
   stopPolling();
   setScreen(`<div class="screen no-nav center">
-    <img src="/assets/logo.jpg" style="width:130px;height:130px;border-radius:34px;object-fit:cover;box-shadow:0 0 44px rgba(0,229,255,.45);margin-top:14px">
+    <img src="/assets/logo.jpg" style="width:84px;height:84px;border-radius:24px;object-fit:cover;box-shadow:0 0 44px rgba(0,229,255,.45);margin-top:14px">
     <h1 class="logo-text" style="font-size:44px">KING <span>Chat</span></h1>
     <p class="muted" style="margin-bottom:22px">Sign in to continue<br><span class="small">Connect • Chat • Share</span></p>
     <button class="btn white" onclick="googleLogin()"><span style="font-weight:900;color:#4285F4">G</span>&nbsp; Continue with Google</button>
@@ -759,6 +759,7 @@ async function showSettings() {
     <div class="menu-item"><span class="ic">${me.theme === 'light' ? '☀️' : '🌙'}</span>Appearance — ${me.theme === 'light' ? 'Light Mode' : 'Dark Mode'}
       <span class="switch ${me.theme !== 'light' ? 'on' : ''}" title="Dark mode on/off" onclick="toggleTheme(this)"></span></div>
     <p class="small muted" style="margin:-6px 6px 10px">Switch ON = Dark Mode 🌙 &nbsp;•&nbsp; OFF = Light Mode ☀️ (preference save ho jati hai)</p>
+    ${me.isAdmin ? '<div class="menu-item" onclick="location.href=\'/admin.html\'"><span class="ic">👑</span>Owner Panel<span class="muted small" style="margin-left:auto">Users, stats, permissions</span><span class="chev">›</span></div>' : ''}
     <div class="menu-item" onclick="helpSheet()"><span class="ic">❓</span>Help &amp; Support<span class="chev">›</span></div>
     <div class="menu-item" onclick="aboutSheet()"><span class="ic">ℹ️</span>About App<span class="chev">›</span></div>
     <div style="height:22px"></div>
@@ -795,7 +796,7 @@ window.helpSheet = () => sheet(`<h2 class="sec" style="margin-top:0">❓ Help</h
   • Google login set karna hai to log out karke "Continue with Google" dabao — setup screen khulegi.<br>
   • Dost ko add karne ke liye uska exact username chahiye.</p>`);
 window.aboutSheet = () => sheet(`<div class="center"><img src="/assets/logo.jpg" style="width:90px;height:90px;border-radius:24px;object-fit:cover">
-  <h2 class="sec">KING Chat v1.1.3 👑</h2><p class="muted">Connect • Chat • Share<br>Doston ke liye premium chat app.</p></div>`);
+  <h2 class="sec">KING Chat v1.1.5 👑</h2><p class="muted">Connect • Chat • Share<br>Doston ke liye premium chat app.</p></div>`);
 window.doLogout = async () => { await post('/api/auth/logout'); me = null; stopPolling(); showAuth(); toast('Log out ho gaya 👋'); };
 window.deleteAccount = () => sheet(`<h2 class="sec" style="margin-top:0;color:var(--red)">Delete Account?</h2>
   <p class="muted">Ye wapas nahi aayega. Pakka delete karna hai?</p>
@@ -806,10 +807,11 @@ window.confirmDelete = async () => { await post('/api/account/delete'); closeShe
 // ---------- Boot ----------
 (async function boot() {
   const params = new URLSearchParams(location.search);
-  try { const cfg = await api('/api/config'); googleConfigured = cfg.googleConfigured; } catch (_) {}
-  try { const d = await api('/api/auth/me'); me = d.user; } catch (_) { me = null; }
+  try { const cfg = await Promise.race([api('/api/config'), new Promise((_,rj)=>setTimeout(rj,6000))]); googleConfigured = cfg.googleConfigured; } catch (_) {}
+  try { const d = await Promise.race([api('/api/auth/me'), new Promise((_,rj)=>setTimeout(rj,6000))]); me = d.user; } catch (_) { me = null; }
   setTimeout(() => {
-    $('#splash').hidden = true; $('#app').hidden = false;
+    const sp = $('#splash'); if (sp) sp.remove();
+    $('#app').hidden = false;
     if (params.get('google_error')) toast('Google login fail: ' + params.get('google_error'));
     if (params.get('google_setup') && !me) showGoogleSetup(); else if (me) afterLogin(); else showAuth();
   }, 1100);

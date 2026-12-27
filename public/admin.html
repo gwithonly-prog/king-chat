@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KING Chat — Owner Panel 👑</title>
+<link rel="icon" href="/assets/icon-192.png">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}[hidden]{display:none!important}
+body{background:radial-gradient(900px 600px at 15% -10%,rgba(22,139,255,.22),transparent 60%),radial-gradient(800px 600px at 90% 110%,rgba(165,255,0,.13),transparent 60%),#02030a;color:#fff;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;min-height:100dvh}
+.wrap{max-width:980px;margin:0 auto;padding:20px 16px 60px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:20px}
+header img{width:42px;height:42px;border-radius:13px;object-fit:cover;box-shadow:0 0 20px rgba(0,229,255,.4)}
+header h1{font-size:22px;font-weight:900}header h1 span{background:linear-gradient(90deg,#a5ff00,#00e5ff);-webkit-background-clip:text;background-clip:text;color:transparent;font-style:italic}
+header .sub{color:#9aa7bd;font-size:13px}
+.spacer{flex:1}
+a.btn,button{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.07);color:#fff;padding:9px 16px;border-radius:999px;font-weight:700;font-size:13px;cursor:pointer;text-decoration:none}
+button.grad{background:linear-gradient(90deg,#a5ff00,#00e5ff,#168bff);color:#04140a;border:none}
+button.danger{color:#ff4757;border-color:rgba(255,71,87,.5)}
+button:disabled{opacity:.45;cursor:default}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:22px}
+.stat{background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.1);border-radius:20px;padding:18px;text-align:center}
+.stat .n{font-size:32px;font-weight:900;background:linear-gradient(90deg,#a5ff00,#00e5ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.stat .l{color:#9aa7bd;font-size:12px;font-weight:700;margin-top:4px}
+h2{font-size:17px;margin:22px 0 12px}
+.card{background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.1);border-radius:20px;overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px;min-width:760px}
+th,td{padding:12px 14px;text-align:left;border-bottom:1px solid rgba(255,255,255,.07);vertical-align:middle}
+th{color:#9aa7bd;font-size:12px;text-transform:uppercase;letter-spacing:.5px}
+tr:last-child td{border-bottom:none}
+.muted{color:#9aa7bd}.small{font-size:12px}
+.pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:800;border:1px solid rgba(255,255,255,.15)}
+.pill.owner{background:linear-gradient(90deg,#a5ff00,#00e5ff);color:#04140a;border:none}
+.pill.admin{color:#00e5ff;border-color:rgba(0,229,255,.5)}
+.pill.off{color:#ff4757;border-color:rgba(255,71,87,.5)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#3ddc84;margin-right:6px}
+.actions{display:flex;gap:6px;flex-wrap:wrap}.actions button{padding:7px 12px;font-size:12px}
+.empty{padding:36px;text-align:center;color:#9aa7bd}
+#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#16203a;border:1px solid rgba(255,255,255,.15);padding:12px 20px;border-radius:999px;font-weight:700;opacity:0;transition:opacity .25s;pointer-events:none;z-index:9}
+</style></head><body>
+<div class="wrap">
+  <header>
+    <img src="/assets/logo.jpg" alt="KING Chat">
+    <div><h1>KING <span>Chat</span> — Owner Panel 👑</h1><div class="sub" id="who">Loading…</div></div>
+    <div class="spacer"></div>
+    <button onclick="load()">↻ Refresh</button>
+    <a class="btn" href="/">← App</a>
+  </header>
+  <div id="denied" class="card empty" hidden>
+    <div style="font-size:44px">🔒</div>
+    <p id="denied-msg" style="margin:12px 0">Ye panel sirf owner/admin ke liye hai.</p>
+    <a class="btn grad" href="/" style="display:inline-block">App me login karo</a>
+  </div>
+  <div id="panel" hidden>
+    <div class="grid" id="stats"></div>
+    <h2>🆕 Recent Joins</h2>
+    <div class="card"><table><thead><tr><th>User</th><th>Joined</th><th>Role</th></tr></thead><tbody id="recent"></tbody></table></div>
+    <h2>👥 Saare Users &amp; Permissions</h2>
+    <div class="card"><table><thead><tr><th>User</th><th>Joined</th><th>Last Active</th><th>Role</th><th>Actions</th></tr></thead><tbody id="users"></tbody></table></div>
+  </div>
+</div>
+<div id="toast"></div>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=t=>t?new Date(t).toLocaleString('en-IN',{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'}):'—';
+function toast(m){const t=$('#toast');t.textContent=m;t.style.opacity=1;setTimeout(()=>t.style.opacity=0,2600)}
+async function api(p,opts={}){const r=await fetch(p,{headers:{'Content-Type':'application/json'},...opts,body:opts.body?JSON.stringify(opts.body):undefined});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Error '+r.status);return d}
+let me=null;
+function rolePill(u){return u.disabled?'<span class="pill off">Disabled</span>':`<span class="pill ${u.role}">${esc(u.role)}</span>`}
+async function load(){
+  try{ me=(await api('/api/auth/me')).user; }catch(_){ me=null; }
+  if(!me||!me.isAdmin){
+    $('#who').textContent=me?('@'+me.username+' — admin nahi hai'):'Login nahi hai';
+    $('#denied-msg').textContent=me?'Ye panel sirf owner/admin ke liye hai. Tumhara account admin nahi hai.':'Pehle app me owner account se login karo, phir ye panel khulega.';
+    $('#denied').hidden=false; $('#panel').hidden=true; return;
+  }
+  $('#who').textContent='Owner: @'+me.username+' ('+me.role+')';
+  const [st,us]=await Promise.all([api('/api/admin/stats'),api('/api/admin/users')]);
+  const cards=[[st.totalUsers,'Total Users 👥'],[st.joinedToday,'Aaj Join hue 🆕'],[st.joined7d,'7 din me Join 📅'],[st.onlineNow,'Online Abhi 🟢'],[st.totalGroups,'Total Groups 👑'],[st.totalMessages,'Total Messages 💬']];
+  $('#stats').innerHTML=cards.map(([n,l])=>`<div class="stat"><div class="n">${n}</div><div class="l">${l}</div></div>`).join('');
+  $('#recent').innerHTML=st.recentJoins.map(u=>`<tr><td><b>${esc(u.displayName||u.username)}</b> <span class="muted">@${esc(u.username)}</span></td><td>${fmt(u.createdAt)}</td><td>${rolePill(u)}</td></tr>`).join('')||'<tr><td colspan="3" class="empty">Abhi koi user nahi</td></tr>';
+  $('#users').innerHTML=us.users.map(u=>`<tr>
+    <td>${u.online?'<span class="dot"></span>':''}<b>${esc(u.displayName||u.username)}</b><br><span class="muted small">@${esc(u.username)}${u.email?' • '+esc(u.email):''}</span></td>
+    <td>${fmt(u.createdAt)}</td><td>${u.online?'<b style="color:#3ddc84">Online</b>':fmt(u.lastSeen)}</td><td>${rolePill(u)}</td>
+    <td><div class="actions">${u.id===me.id||u.role==='owner'?'<span class="muted small">—</span>':`
+      <button onclick="setRole(${u.id},'${u.role==='admin'?'user':'admin'}')">${u.role==='admin'?'Admin hatao':'Admin banao'}</button>
+      <button onclick="setDisable(${u.id},${u.disabled?'false':'true'})">${u.disabled?'Enable karo':'Disable karo'}</button>
+      <button class="danger" onclick="delUser(${u.id},'${esc(u.username)}')">Delete</button>`}
+    </div></td></tr>`).join('');
+  $('#denied').hidden=true; $('#panel').hidden=false;
+}
+async function act(p,body,msg){try{await api(p,{method:'POST',body});toast(msg);load()}catch(e){toast(e.message)}}
+window.setRole=(id,role)=>act(`/api/admin/users/${id}/role`,{role},role==='admin'?'Admin ban gaya ✅':'Admin hata diya');
+window.setDisable=(id,disabled)=>act(`/api/admin/users/${id}/disable`,{disabled},disabled?'User disable ho gaya 🚫':'User enable ho gaya ✅');
+window.delUser=(id,name)=>{if(confirm('@'+name+' ko hamesha ke liye delete karna hai? Ye wapas nahi aayega.'))act(`/api/admin/users/${id}/delete`,{},'User delete ho gaya 🗑️')};
+load();
+</script></body></html>
