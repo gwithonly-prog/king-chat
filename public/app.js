@@ -201,7 +201,23 @@ function bottomNav(active) {
     ${item('profile', 'profile', t('profile'), 'showProfile()')}
   </nav>`;
 }
-function setScreen(html, nav) { $('#app').innerHTML = html + (nav ? bottomNav(nav) : ''); enhanceA11y($('#app')); window.scrollTo(0, 0); }
+function setScreen(html, nav) { $('#app').innerHTML = html + (nav ? bottomNav(nav) : ''); enhanceA11y($('#app')); const sc = $('#app .screen'); if (sc) sc.scrollTop = 0; }
+// Stable mobile shell: app height follows the visual viewport (keyboard),
+// so header / bottom nav / composer never move — only content scrolls.
+(function stableShell() {
+  const vv = window.visualViewport;
+  const apply = () => {
+    const h = vv ? vv.height : window.innerHeight;
+    document.documentElement.style.setProperty('--app-h', h + 'px');
+    const box = document.querySelector('#messages');
+    const input = document.querySelector('#msg-input');
+    if (box && input && document.activeElement === input) requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
+  };
+  apply();
+  if (vv) { vv.addEventListener('resize', apply); vv.addEventListener('scroll', apply); }
+  window.addEventListener('resize', apply);
+  window.addEventListener('orientationchange', () => setTimeout(apply, 60));
+})();
 
 // ---------- Auth screens ----------
 function showAuth(mode = 'login') {
@@ -1101,9 +1117,23 @@ window.doChangePassword = async () => {
 // every entry point closed: no call starts, no incoming-call screen opens.
 const CALLING_ENABLED = false;
 window.showCallingUpcoming = (type) => {
+  const other = currentConv && currentConv.type === 'direct' ? currentConv.other : null;
+  const name = other ? (other.displayName || other.username) : 'KING Chat';
+  const av = other ? avatarHtml(other, 'xl') : crownImg('width:118px;height:118px;border-radius:50%;object-fit:cover;border:3px solid rgba(0,229,255,.55);box-shadow:0 0 44px rgba(0,229,255,.35)');
+  const act = (ic, label, cls) => `<div class="call-action"><span class="call-round ${cls || ''}" aria-hidden="true">${I(ic, 24)}</span>${label}</div>`;
   sheet(`<div class="center upcoming-call">
-    ${stateArt('empty', 92)}
-    <h2 class="sec" style="margin:14px 0 6px">${esc(t('callingComingSoon'))}</h2>
+    <div class="call-preview" aria-label="${esc(t('callingComingSoon'))}">
+      ${type === 'video' ? `<div class="call-preview-video">${I('videoCall', 26)}</div>` : ''}
+      <div class="call-kicker">${I(type === 'video' ? 'videoCall' : 'voiceCall', 16)} ${esc(t(type === 'video' ? 'videoCall' : 'voiceCall'))}</div>
+      <div class="call-avatar-pulse">${av}</div>
+      <div class="call-name">${esc(name)}</div>
+      ${other ? `<div class="call-sub">@${esc(other.username)}</div>` : ''}
+      <div class="call-status">${esc(t('upcoming'))}</div>
+      <div class="call-preview-actions">
+        ${act('mute', 'Mute')}${act('speaker', 'Speaker')}${act(type === 'video' ? 'videoCall' : 'voiceCall', t(type === 'video' ? 'videoCall' : 'voiceCall'), 'accept')}${act('endCall', 'End', 'decline')}
+      </div>
+    </div>
+    <h2 class="sec" style="margin:0 0 6px">${esc(t('callingComingSoon'))}</h2>
     <p class="muted" style="line-height:1.65">${esc(t('callingComingSoonSub'))}</p>
     <p style="margin:16px 0"><span class="upcoming-pill">${I(type === 'video' ? 'videoCall' : 'voiceCall', 16)} ${esc(t(type === 'video' ? 'videoCall' : 'voiceCall'))} • ${esc(t('upcoming'))}</span></p>
     <button class="btn" onclick="closeSheet()">${esc(t('gotIt'))}</button>
