@@ -1,5 +1,5 @@
 'use strict';
-/* KING Chat v3.0.0 — Node server; DATABASE_URL par permanent Postgres (Neon), warna local SQLite */
+/* KING Chat v3.1.0 — Node server; DATABASE_URL par permanent Postgres (Neon), warna local SQLite */
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -584,7 +584,7 @@ async function handleApi(req, res, url) {
   const me = await authUser(req);
   const needAuth = () => { if (!me) { err(res, 401, 'Login karo pehle'); return true; } return false; };
 
-  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'KING Chat', version: '3.0.0', googleConfigured: googleConfigured(), database: USE_PG ? 'postgres' : 'sqlite', ownerLocked: ownerLocked(), smtpConfigured: smtpConfigured() });
+  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'KING Chat', version: '3.1.0', googleConfigured: googleConfigured(), database: USE_PG ? 'postgres' : 'sqlite', ownerLocked: ownerLocked(), smtpConfigured: smtpConfigured() });
   if (p === '/api/config') return sendJson(res, 200, { googleConfigured: googleConfigured(), redirectUri: googleRedirectUri(req), maxUploadMB: 15, ownerLocked: ownerLocked(), smtpConfigured: smtpConfigured() });
 
   // --- Google setup: King apni Client ID/Secret ek baar yahan paste karta hai ---
@@ -1429,5 +1429,5 @@ const server = http.createServer(async (req, res) => {
       await new Promise((r) => setTimeout(r, 3000));
     }
   }
-  server.listen(PORT, HOST, () => console.log(`👑 KING Chat v3.0.0 running: http://localhost:${PORT}  (Google Sign-In: ${googleConfigured() ? 'configured ✅' : 'setup screen se keys daalo — Continue with Google dabao'})`));
+  server.listen(PORT, HOST, () => console.log(`👑 KING Chat v3.1.0 running: http://localhost:${PORT}  (Google Sign-In: ${googleConfigured() ? 'configured ✅' : 'setup screen se keys daalo — Continue with Google dabao'})`));
 })();
