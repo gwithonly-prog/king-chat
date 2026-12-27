@@ -76,7 +76,7 @@ function showAuth(mode = 'login') {
   </div>`);
 }
 window.showAuth = showAuth;
-window.googleLogin = () => { if (googleConfigured) location.href = '/auth/google'; else showGoogleSetup(); };
+window.googleLogin = () => { if (googleConfigured) location.href = '/auth/google' + (window.KingChat ? '?app=1' : ''); else showGoogleSetup(); };
 
 // ---------- Google setup screen (pehli baar, King khud keys paste karta hai) ----------
 async function showGoogleSetup() {
@@ -121,13 +121,14 @@ window.saveGoogleSetup = async () => {
   } catch (e) { toast(e.message); }
 };
 window.doLogin = async () => {
-  try { const d = await post('/api/auth/login', { username: $('#auth-user').value, password: $('#auth-pass').value }); me = d.user; afterLogin(); }
+  try { const d = await post('/api/auth/login', { username: $('#auth-user').value, password: $('#auth-pass').value }); me = d.user; saveSessionToken(d.sessionToken); afterLogin(); }
   catch (e) { toast(e.message); }
 };
 window.doRegister = async () => {
-  try { const d = await post('/api/auth/register', { username: $('#auth-user').value, password: $('#auth-pass').value, displayName: $('#auth-name').value }); me = d.user; afterLogin(); }
+  try { const d = await post('/api/auth/register', { username: $('#auth-user').value, password: $('#auth-pass').value, displayName: $('#auth-name').value }); me = d.user; saveSessionToken(d.sessionToken); afterLogin(); }
   catch (e) { toast(e.message); }
 };
+function saveSessionToken(t) { try { if (t && window.KingChat && KingChat.saveSession) KingChat.saveSession(t); } catch (_) {} }
 function afterLogin() { if (me.theme) applyTheme(me.theme); if (!me.profileComplete) showProfileSetup(); else showHome(); }
 
 // ---------- Profile setup / edit ----------
@@ -796,8 +797,8 @@ window.helpSheet = () => sheet(`<h2 class="sec" style="margin-top:0">❓ Help</h
   • Google login set karna hai to log out karke "Continue with Google" dabao — setup screen khulegi.<br>
   • Dost ko add karne ke liye uska exact username chahiye.</p>`);
 window.aboutSheet = () => sheet(`<div class="center"><img src="/assets/logo.jpg" style="width:90px;height:90px;border-radius:24px;object-fit:cover">
-  <h2 class="sec">KING Chat v1.1.5 👑</h2><p class="muted">Connect • Chat • Share<br>Doston ke liye premium chat app.</p></div>`);
-window.doLogout = async () => { await post('/api/auth/logout'); me = null; stopPolling(); showAuth(); toast('Log out ho gaya 👋'); };
+  <h2 class="sec">KING Chat v1.1.6 👑</h2><p class="muted">Connect • Chat • Share<br>Doston ke liye premium chat app.</p></div>`);
+window.doLogout = async () => { await post('/api/auth/logout'); try { if (window.KingChat && KingChat.clearSession) KingChat.clearSession(); } catch (_) {} me = null; stopPolling(); showAuth(); toast('Log out ho gaya 👋'); };
 window.deleteAccount = () => sheet(`<h2 class="sec" style="margin-top:0;color:var(--red)">Delete Account?</h2>
   <p class="muted">Ye wapas nahi aayega. Pakka delete karna hai?</p>
   <div style="height:16px"></div><button class="btn danger" onclick="confirmDelete()">Haan, delete karo</button>
@@ -808,7 +809,7 @@ window.confirmDelete = async () => { await post('/api/account/delete'); closeShe
 (async function boot() {
   const params = new URLSearchParams(location.search);
   try { const cfg = await Promise.race([api('/api/config'), new Promise((_,rj)=>setTimeout(rj,6000))]); googleConfigured = cfg.googleConfigured; } catch (_) {}
-  try { const d = await Promise.race([api('/api/auth/me'), new Promise((_,rj)=>setTimeout(rj,6000))]); me = d.user; } catch (_) { me = null; }
+  try { const d = await Promise.race([api('/api/auth/me'), new Promise((_,rj)=>setTimeout(rj,6000))]); me = d.user; saveSessionToken(d.sessionToken); } catch (_) { me = null; }
   setTimeout(() => {
     const sp = $('#splash'); if (sp) sp.remove();
     $('#app').hidden = false;
