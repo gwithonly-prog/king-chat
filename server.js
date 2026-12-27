@@ -1,0 +1,741 @@
+'use strict';
+/* KING Chat v1.1.3 — zero-dependency Node server (built-ins only) */
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { DatabaseSync } = require('node:sqlite');
+
+// ---------- .env loader (simple, no dependency) ----------
+(function loadEnv() {
+  try {
+    const txt = fs.readFileSync(path.join(__dirname, '.env'), 'utf8');
+    for (const line of txt.split(/\r?\n/)) {
+      const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+      if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '');
+    }
+  } catch (_) { /* no .env file is fine */ }
+})();
+
+const PORT = parseInt(process.env.PORT || '3000', 10);
+const HOST = process.env.HOST || '0.0.0.0';
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, 'uploads');
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const MAX_UPLOAD = 15 * 1024 * 1024; // 15 MB
+fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+
+// ---------- Google Sign-In config ----------
+// Keys .env se, ya app ke andar wali setup screen se (data/google-config.json).
+// Setup screen se save karte hi bina restart Google login live ho jata hai.
+const GOOGLE_CONFIG_FILE = path.join(DATA_DIR, 'google-config.json');
+let googleFileCfg = {};
+try { googleFileCfg = JSON.parse(fs.readFileSync(GOOGLE_CONFIG_FILE, 'utf8')); } catch (_) { /* not set up yet */ }
+function googleCfg() {
+  return {
+    id: process.env.GOOGLE_CLIENT_ID || googleFileCfg.clientId || '',
+    secret: process.env.GOOGLE_CLIENT_SECRET || googleFileCfg.clientSecret || '',
+    redirect: process.env.GOOGLE_REDIRECT_URI || googleFileCfg.redirectUri || '',
+  };
+}
+const googleConfigured = () => { const g = googleCfg(); return !!(g.id && g.secret); };
+function googleRedirectUri(req) {
+  const saved = googleCfg().redirect;
+  if (saved) return saved;
+  const proto = (req && req.headers['x-forwarded-proto']) || 'http';
+  const host = (req && req.headers.host) || `localhost:${PORT}`;
+  return `${proto}://${host}/auth/google/callback`;
+}
+
+// ---------- Database ----------
+const db = new DatabaseSync(path.join(DATA_DIR, 'kingchat.db'));
+db.exec(`
+PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS users(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT UNIQUE, display_name TEXT NOT NULL DEFAULT '',
+  email TEXT UNIQUE, google_id TEXT UNIQUE, password_hash TEXT,
+  avatar_emoji TEXT NOT NULL DEFAULT '👑', avatar_color TEXT NOT NULL DEFAULT '#168BFF',
+  avatar_file TEXT, bio TEXT NOT NULL DEFAULT '',
+  profile_complete INTEGER NOT NULL DEFAULT 0,
+  privacy_msg TEXT NOT NULL DEFAULT 'friends',
+  notif_enabled INTEGER NOT NULL DEFAULT 1,
+  accent TEXT NOT NULL DEFAULT 'lime',
+  theme TEXT NOT NULL DEFAULT 'dark',
+  last_seen INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS friend_requests(id INTEGER PRIMARY KEY AUTOINCREMENT, from_id INTEGER NOT NULL, to_id INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS friendships(a INTEGER NOT NULL, b INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(a,b));
+CREATE TABLE IF NOT EXISTS blocks(blocker INTEGER NOT NULL, blocked INTEGER NOT NULL, PRIMARY KEY(blocker,blocked));
+CREATE TABLE IF NOT EXISTS conversations(id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT 'General', description TEXT NOT NULL DEFAULT '', is_public INTEGER NOT NULL DEFAULT 0, owner_id INTEGER, avatar_emoji TEXT NOT NULL DEFAULT '👑', created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS members(conv_id INTEGER NOT NULL, user_id INTEGER NOT NULL, role TEXT NOT NULL DEFAULT 'member', last_read INTEGER NOT NULL DEFAULT 0, joined_at INTEGER NOT NULL, PRIMARY KEY(conv_id,user_id));
+CREATE TABLE IF NOT EXISTS attachments(id INTEGER PRIMARY KEY AUTOINCREMENT, conv_id INTEGER, uploader INTEGER NOT NULL, filename TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, stored TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY AUTOINCREMENT, conv_id INTEGER NOT NULL, sender_id INTEGER NOT NULL, type TEXT NOT NULL DEFAULT 'text', text TEXT NOT NULL DEFAULT '', attachment_id INTEGER, meta TEXT NOT NULL DEFAULT '{}', reply_to INTEGER, deleted INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS poll_votes(message_id INTEGER NOT NULL, user_id INTEGER NOT NULL, option_idx INTEGER NOT NULL, PRIMARY KEY(message_id,user_id));
+CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', is_read INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS typing(conv_id INTEGER NOT NULL, user_id INTEGER NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(conv_id,user_id));
+CREATE INDEX IF NOT EXISTS idx_msg_conv ON messages(conv_id,id);
+CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id,id);
+`);
+// purane database ke liye theme column migration
+try { db.exec("ALTER TABLE users ADD COLUMN theme TEXT NOT NULL DEFAULT 'dark'"); } catch (_) { /* column already hai */ }
+const now = () => Date.now();
+const q = (sql, ...p) => db.prepare(sql).get(...p);
+const qa = (sql, ...p) => db.prepare(sql).all(...p);
+const run = (sql, ...p) => db.prepare(sql).run(...p);
+
+// ---------- Helpers ----------
+function hashPassword(pw) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(pw, salt, 64).toString('hex');
+  return `scrypt:${salt}:${hash}`;
+}
+function verifyPassword(pw, stored) {
+  if (!stored) return false;
+  const [, salt, hash] = stored.split(':');
+  if (!salt || !hash) return false;
+  const calc = crypto.scryptSync(pw, salt, 64);
+  return crypto.timingSafeEqual(calc, Buffer.from(hash, 'hex'));
+}
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+function createSession(res, userId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  run('INSERT INTO sessions(token_hash,user_id,expires) VALUES(?,?,?)', sha(token), userId, now() + 30 * 864e5);
+  res.setHeader('Set-Cookie', `kc_session=${token}; HttpOnly; Path=/; Max-Age=${30 * 86400}; SameSite=Lax`);
+}
+function clearSession(req, res) {
+  const t = cookie(req, 'kc_session');
+  if (t) run('DELETE FROM sessions WHERE token_hash=?', sha(t));
+  res.setHeader('Set-Cookie', 'kc_session=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax');
+}
+function cookie(req, name) {
+  const c = req.headers.cookie || '';
+  for (const part of c.split(';')) { const [k, ...v] = part.trim().split('='); if (k === name) return v.join('='); }
+  return null;
+}
+function authUser(req) {
+  const t = cookie(req, 'kc_session');
+  if (!t) return null;
+  const s = q('SELECT * FROM sessions WHERE token_hash=? AND expires>?', sha(t), now());
+  if (!s) return null;
+  const u = q('SELECT * FROM users WHERE id=?', s.user_id);
+  if (u) run('UPDATE users SET last_seen=? WHERE id=?', now(), u.id);
+  return u || null;
+}
+function pubUser(u) {
+  if (!u) return null;
+  return {
+    id: u.id, username: u.username, displayName: u.display_name, email: u.email || null,
+    avatarEmoji: u.avatar_emoji, avatarColor: u.avatar_color,
+    avatarUrl: u.avatar_file ? `/api/avatar/${u.id}` : null,
+    bio: u.bio, profileComplete: !!u.profile_complete,
+    privacyMsg: u.privacy_msg, notifEnabled: !!u.notif_enabled, accent: u.accent, theme: u.theme || 'dark',
+    online: now() - u.last_seen < 45000, lastSeen: u.last_seen, createdAt: u.created_at,
+    isGoogle: !!u.google_id,
+  };
+}
+function notify(userId, type, title, body = '') {
+  const u = q('SELECT notif_enabled FROM users WHERE id=?', userId);
+  if (u && !u.notif_enabled && type === 'message') return;
+  run('INSERT INTO notifications(user_id,type,title,body,created_at) VALUES(?,?,?,?,?)', userId, type, title, body, now());
+}
+const areFriends = (a, b) => !!q('SELECT 1 x FROM friendships WHERE a=? AND b=?', Math.min(a, b), Math.max(a, b));
+const isBlockedEither = (a, b) => !!q('SELECT 1 x FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)', a, b, b, a);
+const isMember = (convId, userId) => !!q('SELECT 1 x FROM members WHERE conv_id=? AND user_id=?', convId, userId);
+const USERNAME_RE = /^[a-zA-Z0-9_]{3,20}$/;
+
+function sendJson(res, code, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(body) });
+  res.end(body);
+}
+const err = (res, code, message) => sendJson(res, code, { error: message });
+function readBody(req, limit = 22 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', (c) => { size += c.length; if (size > limit) { reject(new Error('Body too large')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      if (!raw) return resolve({});
+      try { resolve(JSON.parse(raw)); } catch (_) { reject(new Error('Invalid JSON')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+
+// ---------- Domain helpers ----------
+function convSummary(conv, meId) {
+  let title = conv.name, emoji = conv.avatar_emoji, other = null;
+  if (conv.type === 'direct') {
+    const o = q(`SELECT u.* FROM members m JOIN users u ON u.id=m.user_id WHERE m.conv_id=? AND m.user_id!=?`, conv.id, meId);
+    other = o ? pubUser(o) : null;
+    title = other ? (other.displayName || other.username) : 'Chat';
+    emoji = other ? other.avatarEmoji : '💬';
+  }
+  const last = q('SELECT * FROM messages WHERE conv_id=? AND deleted=0 ORDER BY id DESC LIMIT 1', conv.id);
+  const mem = q('SELECT last_read FROM members WHERE conv_id=? AND user_id=?', conv.id, meId);
+  const unread = q('SELECT COUNT(*) c FROM messages WHERE conv_id=? AND id>? AND sender_id!=? AND deleted=0', conv.id, mem ? mem.last_read : 0, meId).c;
+  const memberCount = q('SELECT COUNT(*) c FROM members WHERE conv_id=?', conv.id).c;
+  return {
+    id: conv.id, type: conv.type, title, name: conv.name, category: conv.category,
+    description: conv.description, isPublic: !!conv.is_public, ownerId: conv.owner_id,
+    avatarEmoji: emoji, other, memberCount, unread,
+    lastMessage: last ? { id: last.id, type: last.type, text: last.deleted ? '' : last.text, senderId: last.sender_id, createdAt: last.created_at } : null,
+    createdAt: conv.created_at,
+  };
+}
+function messageOut(m, meId) {
+  const sender = q('SELECT * FROM users WHERE id=?', m.sender_id);
+  let attachment = null;
+  if (m.attachment_id) {
+    const a = q('SELECT * FROM attachments WHERE id=?', m.attachment_id);
+    if (a) attachment = { id: a.id, filename: a.filename, mime: a.mime, size: a.size, url: `/api/files/${a.id}` };
+  }
+  let meta = {}; try { meta = JSON.parse(m.meta || '{}'); } catch (_) {}
+  if (m.type === 'poll' && Array.isArray(meta.options)) {
+    const votes = qa('SELECT option_idx, COUNT(*) c FROM poll_votes WHERE message_id=? GROUP BY option_idx', m.id);
+    meta.counts = meta.options.map((_, i) => { const v = votes.find((x) => x.option_idx === i); return v ? v.c : 0; });
+    const mine = q('SELECT option_idx FROM poll_votes WHERE message_id=? AND user_id=?', m.id, meId);
+    meta.myVote = mine ? mine.option_idx : null;
+    meta.totalVotes = meta.counts.reduce((a, b) => a + b, 0);
+  }
+  // read receipts: read if any other member last_read >= id (direct) / count for group
+  const readers = q('SELECT COUNT(*) c FROM members WHERE conv_id=? AND user_id!=? AND last_read>=?', m.conv_id, m.sender_id, m.id).c;
+  let reply = null;
+  if (m.reply_to) {
+    const r = q('SELECT * FROM messages WHERE id=?', m.reply_to);
+    if (r) { const rs = q('SELECT display_name,username FROM users WHERE id=?', r.sender_id); reply = { id: r.id, text: r.deleted ? 'Deleted message' : (r.text || r.type), senderName: rs ? (rs.display_name || rs.username) : '' }; }
+  }
+  return {
+    id: m.id, convId: m.conv_id, senderId: m.sender_id,
+    sender: sender ? pubUser(sender) : null,
+    type: m.type, text: m.deleted ? '' : m.text, deleted: !!m.deleted,
+    attachment, meta, reply, readers, createdAt: m.created_at,
+  };
+}
+function getOrCreateDirect(meId, otherId) {
+  const existing = q(`SELECT c.* FROM conversations c
+    JOIN members m1 ON m1.conv_id=c.id AND m1.user_id=?
+    JOIN members m2 ON m2.conv_id=c.id AND m2.user_id=?
+    WHERE c.type='direct' LIMIT 1`, meId, otherId);
+  if (existing) return existing;
+  const r = run("INSERT INTO conversations(type,created_at) VALUES('direct',?)", now());
+  const cid = Number(r.lastInsertRowid);
+  run('INSERT INTO members(conv_id,user_id,joined_at) VALUES(?,?,?)', cid, meId, now());
+  run('INSERT INTO members(conv_id,user_id,joined_at) VALUES(?,?,?)', cid, otherId, now());
+  return q('SELECT * FROM conversations WHERE id=?', cid);
+}
+const ALLOWED_MIME_PREFIX = ['image/', 'video/', 'audio/'];
+const ALLOWED_MIME = new Set(['application/pdf', 'application/zip', 'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-powerpoint', 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'text/plain', 'text/csv', 'application/json', 'application/octet-stream']);
+function saveAttachment(convId, uploaderId, file) {
+  // file: {filename, mime, dataBase64}
+  const filename = String(file.filename || 'file').slice(0, 180).replace(/[\\/]/g, '_');
+  const mime = String(file.mime || 'application/octet-stream').toLowerCase();
+  if (!ALLOWED_MIME_PREFIX.some((p) => mime.startsWith(p)) && !ALLOWED_MIME.has(mime)) throw new Error('Ye file type allowed nahi hai');
+  const buf = Buffer.from(String(file.dataBase64 || ''), 'base64');
+  if (!buf.length) throw new Error('File empty hai');
+  if (buf.length > MAX_UPLOAD) throw new Error('File 15MB se badi hai');
+  const ext = (path.extname(filename).match(/^\.[a-zA-Z0-9]{1,8}$/) || [''])[0];
+  const stored = crypto.randomBytes(16).toString('hex') + ext;
+  fs.writeFileSync(path.join(UPLOAD_DIR, stored), buf);
+  const r = run('INSERT INTO attachments(conv_id,uploader,filename,mime,size,stored,created_at) VALUES(?,?,?,?,?,?,?)',
+    convId, uploaderId, filename, mime, buf.length, stored, now());
+  return Number(r.lastInsertRowid);
+}
+
+// ---------- API ----------
+async function handleApi(req, res, url) {
+  const p = url.pathname;
+  const method = req.method;
+  const body = (method === 'POST' || method === 'PUT' || method === 'PATCH') ? await readBody(req) : {};
+  const me = authUser(req);
+  const needAuth = () => { if (!me) { err(res, 401, 'Login karo pehle'); return true; } return false; };
+
+  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'KING Chat', version: '1.1.3', googleConfigured: googleConfigured() });
+  if (p === '/api/config') return sendJson(res, 200, { googleConfigured: googleConfigured(), redirectUri: googleRedirectUri(req), maxUploadMB: 15 });
+
+  // --- Google setup: King apni Client ID/Secret ek baar yahan paste karta hai ---
+  if (p === '/api/setup/google' && method === 'POST') {
+    if (googleConfigured() && !me) return err(res, 403, 'Google login already set hai. Change karne ke liye pehle login karo.');
+    const clientId = String(body.clientId || '').trim();
+    const clientSecret = String(body.clientSecret || '').trim();
+    const redirectUri = String(body.redirectUri || '').trim();
+    if (!/^[\w-]+\.apps\.googleusercontent\.com$/.test(clientId))
+      return err(res, 400, 'Client ID sahi nahi lag rahi — wo .apps.googleusercontent.com par khatam honi chahiye');
+    if (clientSecret.length < 10) return err(res, 400, 'Client Secret sahi nahi lag rahi — Google Console se pura copy karo');
+    if (redirectUri && !/^https?:\/\/[^\s]+\/auth\/google\/callback$/.test(redirectUri))
+      return err(res, 400, 'Redirect URI /auth/google/callback par khatam honi chahiye');
+    googleFileCfg = { clientId, clientSecret, redirectUri: redirectUri || googleRedirectUri(req) };
+    fs.writeFileSync(GOOGLE_CONFIG_FILE, JSON.stringify(googleFileCfg, null, 2), { mode: 0o600 });
+    try { fs.chmodSync(GOOGLE_CONFIG_FILE, 0o600); } catch (_) {}
+    console.log('[google] Google Sign-In configured via setup screen');
+    return sendJson(res, 200, { ok: true, googleConfigured: true });
+  }
+
+  // --- Auth: username/password ---
+  if (p === '/api/auth/register' && method === 'POST') {
+    const username = String(body.username || '').trim();
+    const password = String(body.password || '');
+    const displayName = String(body.displayName || username).trim().slice(0, 40);
+    if (!USERNAME_RE.test(username)) return err(res, 400, 'Username 3-20 characters, sirf letters/numbers/_ allowed');
+    if (password.length < 6) return err(res, 400, 'Password kam se kam 6 characters ka rakho');
+    if (q('SELECT 1 x FROM users WHERE lower(username)=lower(?)', username)) return err(res, 409, 'Ye username already taken hai');
+    const r = run(`INSERT INTO users(username,display_name,password_hash,profile_complete,last_seen,created_at) VALUES(?,?,?,?,?,?)`,
+      username, displayName, hashPassword(password), 0, now(), now());
+    createSession(res, Number(r.lastInsertRowid));
+    return sendJson(res, 201, { user: pubUser(q('SELECT * FROM users WHERE id=?', Number(r.lastInsertRowid))) });
+  }
+  if (p === '/api/auth/login' && method === 'POST') {
+    const username = String(body.username || '').trim();
+    const u = q('SELECT * FROM users WHERE lower(username)=lower(?)', username);
+    if (!u || !verifyPassword(String(body.password || ''), u.password_hash)) return err(res, 401, 'Username ya password galat hai');
+    run('UPDATE users SET last_seen=? WHERE id=?', now(), u.id);
+    createSession(res, u.id);
+    return sendJson(res, 200, { user: pubUser(u) });
+  }
+  if (p === '/api/auth/logout' && method === 'POST') { clearSession(req, res); return sendJson(res, 200, { ok: true }); }
+  if (p === '/api/auth/me') { if (needAuth()) return; return sendJson(res, 200, { user: pubUser(me) }); }
+  if (p === '/api/auth/username-available') {
+    const username = String(url.searchParams.get('username') || '').trim();
+    if (!USERNAME_RE.test(username)) return sendJson(res, 200, { available: false, reason: '3-20 chars, letters/numbers/_' });
+    const taken = q('SELECT id FROM users WHERE lower(username)=lower(?)', username);
+    return sendJson(res, 200, { available: !taken || (me && taken.id === me.id) });
+  }
+
+  // --- Profile ---
+  if (p === '/api/profile' && method === 'POST') {
+    if (needAuth()) return;
+    const username = String(body.username || me.username || '').trim();
+    if (!USERNAME_RE.test(username)) return err(res, 400, 'Username 3-20 characters, sirf letters/numbers/_');
+    const taken = q('SELECT id FROM users WHERE lower(username)=lower(?) AND id!=?', username, me.id);
+    if (taken) return err(res, 409, 'Ye username already taken hai');
+    let avatarFile = me.avatar_file;
+    if (body.avatarImage && body.avatarImage.dataBase64) {
+      const mime = String(body.avatarImage.mime || '');
+      if (!mime.startsWith('image/')) return err(res, 400, 'Avatar image honi chahiye');
+      const buf = Buffer.from(body.avatarImage.dataBase64, 'base64');
+      if (buf.length > 3 * 1024 * 1024) return err(res, 400, 'Avatar 3MB se chhota rakho');
+      avatarFile = 'avatar-' + me.id + '-' + crypto.randomBytes(6).toString('hex') + (mime.includes('png') ? '.png' : '.jpg');
+      fs.writeFileSync(path.join(UPLOAD_DIR, avatarFile), buf);
+    }
+    run(`UPDATE users SET username=?,display_name=?,bio=?,avatar_emoji=?,avatar_color=?,avatar_file=?,profile_complete=1 WHERE id=?`,
+      username, String(body.displayName || username).slice(0, 40), String(body.bio || '').slice(0, 160),
+      String(body.avatarEmoji || '👑').slice(0, 8), String(body.avatarColor || '#168BFF').slice(0, 16), avatarFile, me.id);
+    return sendJson(res, 200, { user: pubUser(q('SELECT * FROM users WHERE id=?', me.id)) });
+  }
+  if (p === '/api/settings' && method === 'POST') {
+    if (needAuth()) return;
+    if (body.privacyMsg && !['friends', 'everyone'].includes(body.privacyMsg)) return err(res, 400, 'Invalid privacy');
+    if (body.theme && !['dark', 'light'].includes(body.theme)) return err(res, 400, 'Invalid theme');
+    run('UPDATE users SET privacy_msg=COALESCE(?,privacy_msg), notif_enabled=COALESCE(?,notif_enabled), accent=COALESCE(?,accent), theme=COALESCE(?,theme) WHERE id=?',
+      body.privacyMsg || null, body.notifEnabled === undefined ? null : (body.notifEnabled ? 1 : 0),
+      body.accent ? String(body.accent).slice(0, 16) : null, body.theme || null, me.id);
+    return sendJson(res, 200, { user: pubUser(q('SELECT * FROM users WHERE id=?', me.id)) });
+  }
+  if (p === '/api/account/delete' && method === 'POST') {
+    if (needAuth()) return;
+    run('DELETE FROM sessions WHERE user_id=?', me.id);
+    run('DELETE FROM members WHERE user_id=?', me.id);
+    run('DELETE FROM friendships WHERE a=? OR b=?', me.id, me.id);
+    run('DELETE FROM friend_requests WHERE from_id=? OR to_id=?', me.id, me.id);
+    run('DELETE FROM notifications WHERE user_id=?', me.id);
+    run('UPDATE users SET username=NULL,email=NULL,google_id=NULL,password_hash=NULL,display_name=?,bio=? WHERE id=?', 'Deleted User', '', me.id);
+    clearSession(req, res);
+    return sendJson(res, 200, { ok: true });
+  }
+  const avatarMatch = p.match(/^\/api\/avatar\/(\d+)$/);
+  if (avatarMatch) {
+    const u = q('SELECT avatar_file FROM users WHERE id=?', +avatarMatch[1]);
+    if (!u || !u.avatar_file) return err(res, 404, 'No avatar');
+    const fp = path.join(UPLOAD_DIR, path.basename(u.avatar_file));
+    if (!fs.existsSync(fp)) return err(res, 404, 'No avatar');
+    res.writeHead(200, { 'Content-Type': fp.endsWith('.png') ? 'image/png' : 'image/jpeg', 'Cache-Control': 'private, max-age=3600' });
+    return fs.createReadStream(fp).pipe(res);
+  }
+
+  // --- Users / search / friends ---
+  if (p === '/api/users/search') {
+    if (needAuth()) return;
+    const term = '%' + String(url.searchParams.get('q') || '').replace(/[%_]/g, '') + '%';
+    const rows = qa(`SELECT * FROM users WHERE id!=? AND profile_complete=1 AND username IS NOT NULL
+      AND (lower(username) LIKE lower(?) OR lower(display_name) LIKE lower(?)) ORDER BY username LIMIT 30`, me.id, term, term);
+    return sendJson(res, 200, { users: rows.map((u) => ({ ...pubUser(u), relation: relation(me.id, u.id) })) });
+  }
+  function relation(a, b) {
+    if (areFriends(a, b)) return 'friends';
+    if (q("SELECT 1 x FROM friend_requests WHERE from_id=? AND to_id=? AND status='pending'", a, b)) return 'sent';
+    if (q("SELECT 1 x FROM friend_requests WHERE from_id=? AND to_id=? AND status='pending'", b, a)) return 'incoming';
+    if (q('SELECT 1 x FROM blocks WHERE blocker=? AND blocked=?', a, b)) return 'blocked';
+    return 'none';
+  }
+  if (p === '/api/friends') {
+    if (needAuth()) return;
+    const rows = qa(`SELECT u.* FROM friendships f JOIN users u ON u.id=(CASE WHEN f.a=? THEN f.b ELSE f.a END)
+      WHERE f.a=? OR f.b=? ORDER BY u.display_name`, me.id, me.id, me.id);
+    return sendJson(res, 200, { friends: rows.map(pubUser) });
+  }
+  if (p === '/api/friends/requests') {
+    if (needAuth()) return;
+    const incoming = qa(`SELECT r.id reqId, r.created_at, u.* FROM friend_requests r JOIN users u ON u.id=r.from_id
+      WHERE r.to_id=? AND r.status='pending' ORDER BY r.id DESC`, me.id);
+    const sent = qa(`SELECT r.id reqId, r.created_at, u.* FROM friend_requests r JOIN users u ON u.id=r.to_id
+      WHERE r.from_id=? AND r.status='pending' ORDER BY r.id DESC`, me.id);
+    const map = (r) => ({ requestId: r.reqId, createdAt: r.created_at, user: pubUser(r) });
+    return sendJson(res, 200, { incoming: incoming.map(map), sent: sent.map(map) });
+  }
+  if (p === '/api/friends/request' && method === 'POST') {
+    if (needAuth()) return;
+    const toId = +body.userId;
+    if (!toId || toId === me.id) return err(res, 400, 'Invalid user');
+    const target = q('SELECT * FROM users WHERE id=?', toId);
+    if (!target) return err(res, 404, 'User nahi mila');
+    if (isBlockedEither(me.id, toId)) return err(res, 403, 'Block hai, request nahi bhej sakte');
+    if (areFriends(me.id, toId)) return err(res, 409, 'Already friends ho');
+    if (q("SELECT 1 x FROM friend_requests WHERE from_id=? AND to_id=? AND status='pending'", me.id, toId)) return err(res, 409, 'Request already bheji hui hai');
+    // if they already requested me, auto-accept
+    const reverse = q("SELECT * FROM friend_requests WHERE from_id=? AND to_id=? AND status='pending'", toId, me.id);
+    if (reverse) {
+      run("UPDATE friend_requests SET status='accepted' WHERE id=?", reverse.id);
+      run('INSERT OR IGNORE INTO friendships(a,b,created_at) VALUES(?,?,?)', Math.min(me.id, toId), Math.max(me.id, toId), now());
+      notify(toId, 'friend_accepted', 'Friend request accepted 🎉', `${me.display_name || me.username} ne tumhari request accept ki`);
+      return sendJson(res, 200, { ok: true, relation: 'friends' });
+    }
+    run('INSERT INTO friend_requests(from_id,to_id,status,created_at) VALUES(?,?,?,?)', me.id, toId, 'pending', now());
+    notify(toId, 'friend_request', 'New friend request 👑', `${me.display_name || me.username} (@${me.username}) ne friend request bheji`);
+    return sendJson(res, 201, { ok: true, relation: 'sent' });
+  }
+  const reqAction = p.match(/^\/api\/friends\/request\/(\d+)\/(accept|decline|cancel)$/);
+  if (reqAction && method === 'POST') {
+    if (needAuth()) return;
+    const r = q('SELECT * FROM friend_requests WHERE id=?', +reqAction[1]);
+    if (!r || r.status !== 'pending') return err(res, 404, 'Request nahi mili');
+    const action = reqAction[2];
+    if (action === 'accept') {
+      if (r.to_id !== me.id) return err(res, 403, 'Not allowed');
+      run("UPDATE friend_requests SET status='accepted' WHERE id=?", r.id);
+      run('INSERT OR IGNORE INTO friendships(a,b,created_at) VALUES(?,?,?)', Math.min(r.from_id, r.to_id), Math.max(r.from_id, r.to_id), now());
+      notify(r.from_id, 'friend_accepted', 'Friend request accepted 🎉', `${me.display_name || me.username} ne tumhari request accept ki`);
+    } else if (action === 'decline') {
+      if (r.to_id !== me.id) return err(res, 403, 'Not allowed');
+      run("UPDATE friend_requests SET status='declined' WHERE id=?", r.id);
+    } else {
+      if (r.from_id !== me.id) return err(res, 403, 'Not allowed');
+      run("UPDATE friend_requests SET status='cancelled' WHERE id=?", r.id);
+    }
+    return sendJson(res, 200, { ok: true });
+  }
+  if (p === '/api/friends/remove' && method === 'POST') {
+    if (needAuth()) return;
+    run('DELETE FROM friendships WHERE a=? AND b=?', Math.min(me.id, +body.userId), Math.max(me.id, +body.userId));
+    return sendJson(res, 200, { ok: true });
+  }
+  if (p === '/api/friends/block' && method === 'POST') {
+    if (needAuth()) return;
+    const other = +body.userId;
+    if (body.unblock) run('DELETE FROM blocks WHERE blocker=? AND blocked=?', me.id, other);
+    else {
+      run('INSERT OR IGNORE INTO blocks(blocker,blocked) VALUES(?,?)', me.id, other);
+      run('DELETE FROM friendships WHERE a=? AND b=?', Math.min(me.id, other), Math.max(me.id, other));
+    }
+    return sendJson(res, 200, { ok: true });
+  }
+  if (p === '/api/discover/people') {
+    if (needAuth()) return;
+    const rows = qa(`SELECT * FROM users WHERE id!=? AND profile_complete=1 AND username IS NOT NULL ORDER BY created_at DESC LIMIT 30`, me.id);
+    return sendJson(res, 200, { users: rows.map((u) => ({ ...pubUser(u), relation: relation(me.id, u.id) })) });
+  }
+
+  // --- Conversations / groups ---
+  if (p === '/api/conversations') {
+    if (needAuth()) return;
+    const rows = qa(`SELECT c.* FROM conversations c JOIN members m ON m.conv_id=c.id WHERE m.user_id=?`, me.id);
+    const list = rows.map((c) => convSummary(c, me.id))
+      .sort((a, b) => ((b.lastMessage?.createdAt || b.createdAt) - (a.lastMessage?.createdAt || a.createdAt)));
+    return sendJson(res, 200, { conversations: list });
+  }
+  if (p === '/api/conversations/direct' && method === 'POST') {
+    if (needAuth()) return;
+    const otherId = +body.userId;
+    const other = q('SELECT * FROM users WHERE id=?', otherId);
+    if (!other || otherId === me.id) return err(res, 400, 'Invalid user');
+    if (isBlockedEither(me.id, otherId)) return err(res, 403, 'Block hai, chat nahi ho sakti');
+    if (!areFriends(me.id, otherId) && other.privacy_msg !== 'everyone')
+      return err(res, 403, 'Pehle friend bano, phir chat karo (user ki privacy: friends only)');
+    const conv = getOrCreateDirect(me.id, otherId);
+    return sendJson(res, 200, { conversation: convSummary(conv, me.id) });
+  }
+  if (p === '/api/groups' && method === 'GET') {
+    if (needAuth()) return;
+    const cat = url.searchParams.get('category');
+    let rows = qa(`SELECT c.* FROM conversations c WHERE c.type='group' AND c.is_public=1 ORDER BY c.id DESC LIMIT 60`);
+    if (cat && cat !== 'All') rows = rows.filter((r) => r.category === cat);
+    return sendJson(res, 200, {
+      groups: rows.map((c) => ({ ...convSummary(c, me.id), joined: isMember(c.id, me.id) })),
+    });
+  }
+  if (p === '/api/groups' && method === 'POST') {
+    if (needAuth()) return;
+    const name = String(body.name || '').trim().slice(0, 60);
+    if (name.length < 2) return err(res, 400, 'Group name kam se kam 2 characters');
+    const cats = ['Gaming', 'Minecraft', 'Anime', 'Tech', 'General', 'Study', 'Music', 'Sports'];
+    const category = cats.includes(body.category) ? body.category : 'General';
+    const r = run(`INSERT INTO conversations(type,name,category,description,is_public,owner_id,avatar_emoji,created_at) VALUES('group',?,?,?,?,?,?,?)`,
+      name, category, String(body.description || '').slice(0, 200), body.isPublic === false ? 0 : 1, me.id,
+      String(body.avatarEmoji || '👑').slice(0, 8), now());
+    const cid = Number(r.lastInsertRowid);
+    run("INSERT INTO members(conv_id,user_id,role,joined_at) VALUES(?,?,'admin',?)", cid, me.id, now());
+    if (Array.isArray(body.memberIds)) {
+      for (const uid of body.memberIds.slice(0, 50)) {
+        if (+uid !== me.id && q('SELECT 1 x FROM users WHERE id=?', +uid)) {
+          run("INSERT OR IGNORE INTO members(conv_id,user_id,role,joined_at) VALUES(?,?,'member',?)", cid, +uid, now());
+          notify(+uid, 'group', 'Group me add kiya gaya 👑', `Tumhe "${name}" group me add kiya gaya`);
+        }
+      }
+    }
+    run('INSERT INTO messages(conv_id,sender_id,type,text,created_at) VALUES(?,?,?,?,?)', cid, me.id, 'system', `${me.display_name || me.username} ne group banaya 👑`, now());
+    return sendJson(res, 201, { conversation: convSummary(q('SELECT * FROM conversations WHERE id=?', cid), me.id) });
+  }
+  const groupAction = p.match(/^\/api\/groups\/(\d+)\/(join|leave|members)$/);
+  if (groupAction) {
+    if (needAuth()) return;
+    const cid = +groupAction[1]; const conv = q('SELECT * FROM conversations WHERE id=? AND type=?', cid, 'group');
+    if (!conv) return err(res, 404, 'Group nahi mila');
+    if (groupAction[2] === 'members') {
+      if (!isMember(cid, me.id) && !conv.is_public) return err(res, 403, 'Private group hai');
+      const rows = qa(`SELECT u.*, m.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.conv_id=? ORDER BY m.joined_at`, cid);
+      return sendJson(res, 200, { members: rows.map((u) => ({ ...pubUser(u), role: u.role })) });
+    }
+    if (groupAction[2] === 'join' && method === 'POST') {
+      if (!conv.is_public && !isMember(cid, me.id)) return err(res, 403, 'Ye private group hai, invite chahiye');
+      if (!isMember(cid, me.id)) {
+        run("INSERT INTO members(conv_id,user_id,role,joined_at) VALUES(?,?,'member',?)", cid, me.id, now());
+        run('INSERT INTO messages(conv_id,sender_id,type,text,created_at) VALUES(?,?,?,?,?)', cid, me.id, 'system', `${me.display_name || me.username} group me join hua 👋`, now());
+        if (conv.owner_id && conv.owner_id !== me.id) notify(conv.owner_id, 'group', 'New group member', `${me.display_name || me.username} "${conv.name}" me join hua`);
+      }
+      return sendJson(res, 200, { conversation: convSummary(conv, me.id) });
+    }
+    if (groupAction[2] === 'leave' && method === 'POST') {
+      run('DELETE FROM members WHERE conv_id=? AND user_id=?', cid, me.id);
+      return sendJson(res, 200, { ok: true });
+    }
+  }
+
+  // --- Messages ---
+  const msgList = p.match(/^\/api\/conversations\/(\d+)\/messages$/);
+  if (msgList && method === 'GET') {
+    if (needAuth()) return;
+    const cid = +msgList[1];
+    if (!isMember(cid, me.id)) return err(res, 403, 'Tum is chat ke member nahi ho');
+    const after = +url.searchParams.get('after') || 0;
+    const rows = after
+      ? qa('SELECT * FROM messages WHERE conv_id=? AND id>? ORDER BY id ASC LIMIT 200', cid, after)
+      : qa('SELECT * FROM (SELECT * FROM messages WHERE conv_id=? ORDER BY id DESC LIMIT 100) ORDER BY id ASC', cid);
+    const maxId = rows.length ? rows[rows.length - 1].id : 0;
+    if (maxId) run('UPDATE members SET last_read=MAX(last_read,?) WHERE conv_id=? AND user_id=?', maxId, cid, me.id);
+    const typingRows = qa(`SELECT u.display_name,u.username FROM typing t JOIN users u ON u.id=t.user_id
+      WHERE t.conv_id=? AND t.user_id!=? AND t.updated>?`, cid, me.id, now() - 4000);
+    return sendJson(res, 200, {
+      messages: rows.map((m) => messageOut(m, me.id)),
+      typing: typingRows.map((t) => t.display_name || t.username),
+    });
+  }
+  if (msgList && method === 'POST') {
+    if (needAuth()) return;
+    const cid = +msgList[1];
+    const conv = q('SELECT * FROM conversations WHERE id=?', cid);
+    if (!conv || !isMember(cid, me.id)) return err(res, 403, 'Tum is chat ke member nahi ho');
+    if (conv.type === 'direct') {
+      const other = q('SELECT user_id FROM members WHERE conv_id=? AND user_id!=?', cid, me.id);
+      if (other && isBlockedEither(me.id, other.user_id)) return err(res, 403, 'Block hai, message nahi ja sakta');
+    }
+    const type = ['text', 'image', 'video', 'audio', 'file', 'gif', 'sticker', 'location', 'contact', 'poll'].includes(body.type) ? body.type : 'text';
+    const text = String(body.text || '').slice(0, 4000);
+    let meta = (body.meta && typeof body.meta === 'object') ? body.meta : {};
+    let attachmentId = null;
+    if (body.file && body.file.dataBase64) {
+      try { attachmentId = saveAttachment(cid, me.id, body.file); }
+      catch (e) { return err(res, 400, e.message); }
+    }
+    if (type === 'text' && !text.trim() && !attachmentId) return err(res, 400, 'Message khali hai');
+    if (type === 'poll') {
+      const options = (Array.isArray(meta.options) ? meta.options : []).map((o) => String(o).slice(0, 80)).filter(Boolean).slice(0, 6);
+      if (!text.trim() || options.length < 2) return err(res, 400, 'Poll ke liye question + kam se kam 2 options chahiye');
+      meta = { options };
+    }
+    if (type === 'location') {
+      const lat = parseFloat(meta.lat), lng = parseFloat(meta.lng);
+      if (!isFinite(lat) || !isFinite(lng)) return err(res, 400, 'Location invalid hai');
+      meta = { lat, lng, label: String(meta.label || 'My Location').slice(0, 80) };
+    }
+    if (type === 'contact') {
+      meta = { name: String(meta.name || '').slice(0, 60), phone: String(meta.phone || '').slice(0, 30) };
+      if (!meta.name || !meta.phone) return err(res, 400, 'Contact name + phone chahiye');
+    }
+    const r = run('INSERT INTO messages(conv_id,sender_id,type,text,attachment_id,meta,reply_to,created_at) VALUES(?,?,?,?,?,?,?,?)',
+      cid, me.id, type, text, attachmentId, JSON.stringify(meta), body.replyTo ? +body.replyTo : null, now());
+    const mid = Number(r.lastInsertRowid);
+    run('UPDATE members SET last_read=MAX(last_read,?) WHERE conv_id=? AND user_id=?', mid, cid, me.id);
+    run('DELETE FROM typing WHERE conv_id=? AND user_id=?', cid, me.id);
+    // notify other members (in-app)
+    const others = qa('SELECT user_id FROM members WHERE conv_id=? AND user_id!=?', cid, me.id);
+    const preview = type === 'text' ? text.slice(0, 80) : `📎 ${type} bheja`;
+    for (const o of others) notify(o.user_id, 'message', `${me.display_name || me.username}`, preview);
+    return sendJson(res, 201, { message: messageOut(q('SELECT * FROM messages WHERE id=?', mid), me.id) });
+  }
+  const typingRoute = p.match(/^\/api\/conversations\/(\d+)\/typing$/);
+  if (typingRoute && method === 'POST') {
+    if (needAuth()) return;
+    if (!isMember(+typingRoute[1], me.id)) return err(res, 403, 'Not member');
+    run('INSERT INTO typing(conv_id,user_id,updated) VALUES(?,?,?) ON CONFLICT(conv_id,user_id) DO UPDATE SET updated=excluded.updated',
+      +typingRoute[1], me.id, now());
+    return sendJson(res, 200, { ok: true });
+  }
+  const delMsg = p.match(/^\/api\/messages\/(\d+)\/delete$/);
+  if (delMsg && method === 'POST') {
+    if (needAuth()) return;
+    const m = q('SELECT * FROM messages WHERE id=?', +delMsg[1]);
+    if (!m || m.sender_id !== me.id) return err(res, 403, 'Sirf apna message delete kar sakte ho');
+    run('UPDATE messages SET deleted=1, text=? WHERE id=?', '', m.id);
+    return sendJson(res, 200, { ok: true });
+  }
+  const voteRoute = p.match(/^\/api\/messages\/(\d+)\/vote$/);
+  if (voteRoute && method === 'POST') {
+    if (needAuth()) return;
+    const m = q('SELECT * FROM messages WHERE id=? AND type=?', +voteRoute[1], 'poll');
+    if (!m || !isMember(m.conv_id, me.id)) return err(res, 404, 'Poll nahi mila');
+    const idx = +body.optionIdx;
+    const meta = JSON.parse(m.meta || '{}');
+    if (!Array.isArray(meta.options) || idx < 0 || idx >= meta.options.length) return err(res, 400, 'Invalid option');
+    run('INSERT INTO poll_votes(message_id,user_id,option_idx) VALUES(?,?,?) ON CONFLICT(message_id,user_id) DO UPDATE SET option_idx=excluded.option_idx',
+      m.id, me.id, idx);
+    return sendJson(res, 200, { message: messageOut(m, me.id) });
+  }
+  const fileRoute = p.match(/^\/api\/files\/(\d+)$/);
+  if (fileRoute) {
+    if (needAuth()) return;
+    const a = q('SELECT * FROM attachments WHERE id=?', +fileRoute[1]);
+    if (!a) return err(res, 404, 'File nahi mili');
+    if (a.conv_id && !isMember(a.conv_id, me.id)) return err(res, 403, 'Is file ka access nahi hai');
+    const fp = path.join(UPLOAD_DIR, path.basename(a.stored));
+    if (!fs.existsSync(fp)) return err(res, 404, 'File missing hai');
+    const inline = /^(image|video|audio)\//.test(a.mime);
+    res.writeHead(200, {
+      'Content-Type': a.mime, 'Content-Length': fs.statSync(fp).size,
+      'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${encodeURIComponent(a.filename)}"`,
+      'Cache-Control': 'private, max-age=3600',
+    });
+    return fs.createReadStream(fp).pipe(res);
+  }
+
+  // --- Notifications / stats ---
+  if (p === '/api/notifications') {
+    if (needAuth()) return;
+    const rows = qa('SELECT * FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 50', me.id);
+    return sendJson(res, 200, {
+      notifications: rows.map((n) => ({ id: n.id, type: n.type, title: n.title, body: n.body, isRead: !!n.is_read, createdAt: n.created_at })),
+      unread: rows.filter((n) => !n.is_read).length,
+    });
+  }
+  if (p === '/api/notifications/read' && method === 'POST') {
+    if (needAuth()) return;
+    run('UPDATE notifications SET is_read=1 WHERE user_id=?', me.id);
+    return sendJson(res, 200, { ok: true });
+  }
+  if (p === '/api/stats') {
+    if (needAuth()) return;
+    return sendJson(res, 200, {
+      friends: q('SELECT COUNT(*) c FROM friendships WHERE a=? OR b=?', me.id, me.id).c,
+      groups: q(`SELECT COUNT(*) c FROM members m JOIN conversations c ON c.id=m.conv_id WHERE m.user_id=? AND c.type='group'`, me.id).c,
+      chats: q('SELECT COUNT(*) c FROM members WHERE user_id=?', me.id).c,
+      unreadChats: qa(`SELECT c.id FROM conversations c JOIN members m ON m.conv_id=c.id WHERE m.user_id=?`, me.id)
+        .reduce((sum, c) => sum + convSummary(c, me.id).unread, 0),
+      unreadNotifs: q('SELECT COUNT(*) c FROM notifications WHERE user_id=? AND is_read=0', me.id).c,
+      pendingRequests: q("SELECT COUNT(*) c FROM friend_requests WHERE to_id=? AND status='pending'", me.id).c,
+      storageBytes: q('SELECT COALESCE(SUM(size),0) s FROM attachments WHERE uploader=?', me.id).s,
+    });
+  }
+  return err(res, 404, 'Route nahi mila: ' + p);
+}
+
+// ---------- Google OAuth ----------
+function handleGoogle(req, res, url) {
+  const GOOGLE = googleCfg();
+  if (!GOOGLE.id || !GOOGLE.secret) {
+    // Keys set nahi hain -> app ke andar wali setup screen kholo
+    res.writeHead(302, { Location: '/?google_setup=1' });
+    return res.end();
+  }
+  GOOGLE.redirect = googleRedirectUri(req);
+  if (url.pathname === '/auth/google') {
+    const state = crypto.randomBytes(16).toString('hex');
+    res.setHeader('Set-Cookie', `kc_oauth_state=${state}; HttpOnly; Path=/; Max-Age=600; SameSite=Lax`);
+    const params = new URLSearchParams({
+      client_id: GOOGLE.id, redirect_uri: GOOGLE.redirect, response_type: 'code',
+      scope: 'openid email profile', state, access_type: 'online', prompt: 'select_account',
+    });
+    res.writeHead(302, { Location: 'https://accounts.google.com/o/oauth2/v2/auth?' + params });
+    return res.end();
+  }
+  if (url.pathname === '/auth/google/callback') {
+    (async () => {
+      try {
+        const code = url.searchParams.get('code');
+        const state = url.searchParams.get('state');
+        if (!code || !state || state !== cookie(req, 'kc_oauth_state')) throw new Error('Invalid OAuth state');
+        const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+          method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ code, client_id: GOOGLE.id, client_secret: GOOGLE.secret, redirect_uri: GOOGLE.redirect, grant_type: 'authorization_code' }),
+        });
+        const tokens = await tokenRes.json();
+        if (!tokens.access_token) throw new Error('Google token exchange fail: ' + JSON.stringify(tokens).slice(0, 200));
+        const infoRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', { headers: { Authorization: 'Bearer ' + tokens.access_token } });
+        const info = await infoRes.json();
+        if (!info.sub) throw new Error('Google userinfo fail');
+        let user = q('SELECT * FROM users WHERE google_id=?', info.sub) || (info.email ? q('SELECT * FROM users WHERE lower(email)=lower(?)', info.email) : null);
+        if (!user) {
+          const base = (info.email || 'king').split('@')[0].replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 16) || 'king';
+          let username = base.length >= 3 ? base : base + '_king';
+          let n = 1;
+          while (q('SELECT 1 x FROM users WHERE lower(username)=lower(?)', username)) username = base.slice(0, 14) + '_' + (++n);
+          const r = run(`INSERT INTO users(username,display_name,email,google_id,profile_complete,last_seen,created_at) VALUES(?,?,?,?,0,?,?)`,
+            username, info.name || username, info.email || null, info.sub, now(), now());
+          user = q('SELECT * FROM users WHERE id=?', Number(r.lastInsertRowid));
+        } else if (!user.google_id) {
+          run('UPDATE users SET google_id=? WHERE id=?', info.sub, user.id);
+        }
+        createSession(res, user.id);
+        res.writeHead(302, { Location: '/' });
+        res.end();
+      } catch (e) {
+        res.writeHead(302, { Location: '/?google_error=' + encodeURIComponent(e.message) });
+        res.end();
+      }
+    })();
+    return;
+  }
+  res.writeHead(404); res.end('Not found');
+}
+
+// ---------- Static + server ----------
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.jpg': 'image/jpeg', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
+    if (url.pathname.startsWith('/auth/google')) return handleGoogle(req, res, url);
+    let fp = path.join(PUBLIC_DIR, url.pathname === '/' ? 'index.html' : url.pathname);
+    if (!fp.startsWith(PUBLIC_DIR) || !fs.existsSync(fp) || fs.statSync(fp).isDirectory()) fp = path.join(PUBLIC_DIR, 'index.html');
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(fp)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    fs.createReadStream(fp).pipe(res);
+  } catch (e) {
+    console.error(e);
+    if (!res.headersSent) err(res, 500, e.message || 'Server error');
+  }
+});
+server.listen(PORT, HOST, () => console.log(`👑 KING Chat v1.1.3 running: http://localhost:${PORT}  (Google Sign-In: ${googleConfigured() ? 'configured ✅' : 'setup screen se keys daalo — Continue with Google dabao'})`));

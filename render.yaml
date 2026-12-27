@@ -1,0 +1,28 @@
+# KING Chat — Render Blueprint (free web service)
+# Deploy: Render Dashboard -> New -> Blueprint -> is repo/folder ko select karo,
+# ya New -> Web Service -> Node runtime, Build Command khaali, Start Command: node server.js
+services:
+  - type: web
+    name: king-chat
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: "true"
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      # server.js node:sqlite use karta hai, isliye Node 22+ zaroori hai
+      - key: NODE_VERSION
+        value: "22"
+      # Google Sign-In Client ID (project: KING Chat) — pehle se bana hua hai
+      - key: GOOGLE_CLIENT_ID
+        value: 656159139661-89m4cqclqafkhnp70v91d2cr2ti5r0vt.apps.googleusercontent.com
+      # Client Secret deploy ke time Render dashboard me paste karo
+      # (console.cloud.google.com -> project KING Chat -> Credentials -> "KING Chat Web")
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      # Deploy ke baad apna Render URL daalo, example:
+      # https://king-chat.onrender.com/auth/google/callback
+      # Yehi URI Google Cloud Console me Authorized redirect URIs me bhi add karni hai.
+      - key: GOOGLE_REDIRECT_URI
+        sync: false
