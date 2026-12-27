@@ -1,5 +1,5 @@
 'use strict';
-/* KING Chat v1.3.0 — Node server; DATABASE_URL par permanent Postgres (Neon), warna local SQLite */
+/* KING Chat v2.0.0 — Node server; DATABASE_URL par permanent Postgres (Neon), warna local SQLite */
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -85,6 +85,11 @@ CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY AUTOINCREMENT, u
 CREATE TABLE IF NOT EXISTS typing(conv_id INTEGER NOT NULL, user_id INTEGER NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(conv_id,user_id));
 CREATE TABLE IF NOT EXISTS password_resets(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, code_hash TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS password_resets(id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL, code_hash TEXT NOT NULL, expires BIGINT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, created_at BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS calls(id INTEGER PRIMARY KEY AUTOINCREMENT, conv_id INTEGER, caller_id INTEGER NOT NULL, type TEXT NOT NULL DEFAULT 'voice', state TEXT NOT NULL DEFAULT 'ringing', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, connected_at INTEGER, ended_at INTEGER);
+CREATE TABLE IF NOT EXISTS call_participants(call_id INTEGER NOT NULL, user_id INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'ringing', joined_at INTEGER, PRIMARY KEY(call_id,user_id));
+CREATE TABLE IF NOT EXISTS call_signals(id INTEGER PRIMARY KEY AUTOINCREMENT, call_id INTEGER NOT NULL, from_id INTEGER NOT NULL, to_id INTEGER NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_call_part_user ON call_participants(user_id,state);
+CREATE INDEX IF NOT EXISTS idx_call_signals_to ON call_signals(call_id,to_id,id);
 CREATE INDEX IF NOT EXISTS idx_msg_conv ON messages(conv_id,id);
 CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id,id);
 `;
@@ -115,12 +120,17 @@ CREATE TABLE IF NOT EXISTS messages(id SERIAL PRIMARY KEY, conv_id INTEGER NOT N
 CREATE TABLE IF NOT EXISTS poll_votes(message_id INTEGER NOT NULL, user_id INTEGER NOT NULL, option_idx INTEGER NOT NULL, PRIMARY KEY(message_id,user_id));
 CREATE TABLE IF NOT EXISTS notifications(id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', is_read INTEGER NOT NULL DEFAULT 0, created_at BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS typing(conv_id INTEGER NOT NULL, user_id INTEGER NOT NULL, updated BIGINT NOT NULL, PRIMARY KEY(conv_id,user_id));
+CREATE TABLE IF NOT EXISTS calls(id SERIAL PRIMARY KEY, conv_id INTEGER, caller_id INTEGER NOT NULL, type TEXT NOT NULL DEFAULT 'voice', state TEXT NOT NULL DEFAULT 'ringing', created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL, connected_at BIGINT, ended_at BIGINT);
+CREATE TABLE IF NOT EXISTS call_participants(call_id INTEGER NOT NULL, user_id INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'ringing', joined_at BIGINT, PRIMARY KEY(call_id,user_id));
+CREATE TABLE IF NOT EXISTS call_signals(id SERIAL PRIMARY KEY, call_id INTEGER NOT NULL, from_id INTEGER NOT NULL, to_id INTEGER NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '', created_at BIGINT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_call_part_user ON call_participants(user_id,state);
+CREATE INDEX IF NOT EXISTS idx_call_signals_to ON call_signals(call_id,to_id,id);
 CREATE INDEX IF NOT EXISTS idx_msg_conv ON messages(conv_id,id);
 CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id,id);
 `;
 let db = null;      // node:sqlite (local mode)
 let pgPool = null;  // pg Pool (permanent mode)
-const TABLES_WITH_ID = new Set(['users', 'password_resets', 'friend_requests', 'conversations', 'attachments', 'messages', 'notifications']);
+const TABLES_WITH_ID = new Set(['users', 'password_resets', 'friend_requests', 'conversations', 'attachments', 'messages', 'notifications', 'calls', 'call_signals']);
 function pgify(sql) {
   let s = sql, ignore = false;
   if (/^\s*INSERT OR IGNORE INTO/i.test(s)) { s = s.replace(/INSERT OR IGNORE INTO/i, 'INSERT INTO'); ignore = true; }
@@ -430,6 +440,84 @@ async function saveAttachment(convId, uploaderId, file) {
   return Number(r.lastInsertRowid);
 }
 
+// ---------- Calls (WebRTC signaling) ----------
+// Media browser-to-browser (WebRTC) chalta hai; server sirf signaling
+// store/relay karta hai: call state, participants, offer/answer/ICE/bye.
+// Clients polling se lete hain: GET /api/calls/incoming (ring) aur
+// GET /api/calls/:id/signals?after=N (SDP/ICE), jaise messages polling.
+const CALL_RING_TIMEOUT_MS = 60 * 1000; // 60s ring, phir missed
+const CALL_ACTIVE_STATES = ['ringing', 'connecting', 'connected'];
+const fmtCallDuration = (ms) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const mm = String(m).padStart(2, '0'), ss = String(sec).padStart(2, '0');
+  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+};
+async function callOut(call) {
+  if (!call) return null;
+  const caller = await q('SELECT * FROM users WHERE id=?', call.caller_id);
+  const rows = await qa(`SELECT cp.state AS p_state, cp.joined_at AS p_joined, u.*
+    FROM call_participants cp JOIN users u ON u.id=cp.user_id WHERE cp.call_id=?
+    ORDER BY CASE WHEN cp.user_id=? THEN 0 ELSE 1 END, cp.user_id`, call.id, call.caller_id);
+  return {
+    id: call.id, type: call.type, state: call.state, convId: call.conv_id || null,
+    callerId: call.caller_id, caller: caller ? pubUser(caller) : null,
+    participants: rows.map((r) => ({ user: pubUser(r), state: r.p_state, joinedAt: r.p_joined || null })),
+    createdAt: call.created_at, updatedAt: call.updated_at,
+    connectedAt: call.connected_at || null, endedAt: call.ended_at || null,
+  };
+}
+// Terminal transition (ek hi baar) + conv me call-history system message.
+async function finishCall(call, finalState) {
+  if (!call || !CALL_ACTIVE_STATES.includes(call.state)) return false;
+  const t = now();
+  await run('UPDATE calls SET state=?, ended_at=?, updated_at=? WHERE id=?', finalState, t, t, call.id);
+  if (call.conv_id) {
+    const label = call.type === 'video' ? 'Video call' : 'Voice call';
+    let text, durationSec = null;
+    if (finalState === 'missed') text = `Missed ${call.type} call`;
+    else if (finalState === 'declined') text = `${label} declined`;
+    else if (finalState === 'failed') text = `${label} failed`;
+    else if (call.connected_at) {
+      durationSec = Math.max(0, Math.floor((t - call.connected_at) / 1000));
+      text = `${label} ended • ${fmtCallDuration(t - call.connected_at)}`;
+    } else text = `Missed ${call.type} call`; // connect hone se pehle cut = missed
+    try {
+      await run('INSERT INTO messages(conv_id,sender_id,type,text,meta,created_at) VALUES(?,?,?,?,?,?)',
+        call.conv_id, call.caller_id, 'system', text,
+        JSON.stringify({ callId: call.id, callType: call.type, callState: finalState, durationSec }), t);
+    } catch (_) { /* history message fail ho to call end phir bhi pakka */ }
+  }
+  return true;
+}
+// Ringing call 60s se purani -> missed (read/create/busy-check par lazy expire).
+async function expireStaleCalls() {
+  const rows = await qa("SELECT * FROM calls WHERE state='ringing' AND created_at<?", now() - CALL_RING_TIMEOUT_MS);
+  for (const c of rows) await finishCall(c, 'missed');
+}
+async function freshCall(callId) {
+  await expireStaleCalls();
+  return await q('SELECT * FROM calls WHERE id=?', callId);
+}
+// Busy = active (ringing/connecting/connected) call me accepted/ringing
+// participant (caller accepted hota hai, isliye wo bhi cover hai).
+async function userBusyInCall(userId) {
+  await expireStaleCalls();
+  return !!await q(`SELECT c.id FROM calls c JOIN call_participants cp ON cp.call_id=c.id
+    WHERE cp.user_id=? AND cp.state IN ('accepted','ringing')
+    AND c.state IN ('ringing','connecting','connected') LIMIT 1`, userId);
+}
+const callParticipant = async (callId, userId) =>
+  await q('SELECT * FROM call_participants WHERE call_id=? AND user_id=?', callId, userId);
+// Decline/ringing-leave ke baad: koi ringing/accepted callee bacha hi nahi
+// (caller akela) -> call declined band karo. Group me baaki chalte rehte hain.
+async function maybeFinishAfterDecline(call) {
+  const others = await qa('SELECT state FROM call_participants WHERE call_id=? AND user_id!=?', call.id, call.caller_id);
+  if (others.length && others.every((o) => !['ringing', 'accepted'].includes(o.state)))
+    return await finishCall(call, 'declined');
+  return false;
+}
+
 // ---------- API ----------
 async function handleApi(req, res, url) {
   const p = url.pathname;
@@ -438,7 +526,7 @@ async function handleApi(req, res, url) {
   const me = await authUser(req);
   const needAuth = () => { if (!me) { err(res, 401, 'Login karo pehle'); return true; } return false; };
 
-  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'KING Chat', version: '1.3.0', googleConfigured: googleConfigured(), database: USE_PG ? 'postgres' : 'sqlite', ownerLocked: ownerLocked(), smtpConfigured: smtpConfigured() });
+  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'KING Chat', version: '2.0.0', googleConfigured: googleConfigured(), database: USE_PG ? 'postgres' : 'sqlite', ownerLocked: ownerLocked(), smtpConfigured: smtpConfigured() });
   if (p === '/api/config') return sendJson(res, 200, { googleConfigured: googleConfigured(), redirectUri: googleRedirectUri(req), maxUploadMB: 15, ownerLocked: ownerLocked(), smtpConfigured: smtpConfigured() });
 
   // --- Google setup: King apni Client ID/Secret ek baar yahan paste karta hai ---
@@ -967,6 +1055,156 @@ async function handleApi(req, res, url) {
     return fs.createReadStream(fp).pipe(res);
   }
 
+  // --- Calls: WebRTC signaling (voice/video, 1-to-1 + group) ---
+  if (p === '/api/calls' && method === 'POST') {
+    if (needAuth()) return;
+    const type = body.type === undefined ? 'voice' : String(body.type);
+    if (!['voice', 'video'].includes(type)) return err(res, 400, 'Call type voice ya video hona chahiye');
+    if (await userBusyInCall(me.id)) return sendJson(res, 409, { error: 'busy', busy: true });
+    let convId = null, calleeIds = [];
+    if (body.convId) {
+      convId = +body.convId;
+      const conv = await q('SELECT * FROM conversations WHERE id=?', convId);
+      if (!conv) return err(res, 404, 'Chat nahi mili');
+      if (!await isMember(convId, me.id)) return err(res, 403, 'Tum is chat ke member nahi ho');
+      calleeIds = (await qa('SELECT user_id FROM members WHERE conv_id=? AND user_id!=?', convId, me.id)).map((r) => r.user_id);
+      if (!calleeIds.length) return err(res, 400, 'Call karne ke liye koi aur member nahi hai');
+    } else if (body.userId) {
+      const otherId = +body.userId;
+      if (!otherId || otherId === me.id) return err(res, 400, 'Invalid user');
+      const other = await q('SELECT * FROM users WHERE id=?', otherId);
+      if (!other || other.disabled) return err(res, 404, 'User nahi mila');
+      calleeIds = [otherId];
+    } else return err(res, 400, 'userId ya convId chahiye');
+    // Blocked: 1-to-1 me 403, group me blocked members exclude.
+    const reachable = [];
+    for (const uid of calleeIds) {
+      if (await isBlockedEither(me.id, uid)) {
+        if (calleeIds.length === 1) return err(res, 403, 'Block hai, call nahi ho sakti');
+        continue;
+      }
+      reachable.push(uid);
+    }
+    if (!reachable.length) return err(res, 403, 'Block hai, call nahi ho sakti');
+    // Busy: 1-to-1 me 409; group me busy member 'busy' state me rehta hai,
+    // baaki ring hote hain. Sab busy hon to 409.
+    const ringingIds = [], busyIds = [];
+    for (const uid of reachable) (await userBusyInCall(uid) ? busyIds : ringingIds).push(uid);
+    if (!ringingIds.length) return sendJson(res, 409, { error: 'busy', busy: true });
+    const t = now();
+    const r = await run('INSERT INTO calls(conv_id,caller_id,type,state,created_at,updated_at) VALUES(?,?,?,?,?,?)',
+      convId, me.id, type, 'ringing', t, t);
+    const callId = Number(r.lastInsertRowid);
+    await run("INSERT INTO call_participants(call_id,user_id,state,joined_at) VALUES(?,?,'accepted',?)", callId, me.id, t);
+    for (const uid of ringingIds)
+      await run("INSERT INTO call_participants(call_id,user_id,state) VALUES(?,?,'ringing')", callId, uid);
+    for (const uid of busyIds)
+      await run("INSERT INTO call_participants(call_id,user_id,state) VALUES(?,?,'busy')", callId, uid);
+    const callerName = me.display_name || me.username || 'Someone';
+    for (const uid of ringingIds)
+      await notify(uid, 'call', `Incoming ${type} call`, `${callerName} is calling you`);
+    return sendJson(res, 201, { call: await callOut(await q('SELECT * FROM calls WHERE id=?', callId)) });
+  }
+  if (p === '/api/calls/incoming' && method === 'GET') {
+    if (needAuth()) return;
+    await expireStaleCalls(); // 60s se zyada ring = missed, list me nahi
+    const rows = await qa(`SELECT c.* FROM calls c JOIN call_participants cp ON cp.call_id=c.id
+      WHERE cp.user_id=? AND cp.state='ringing' AND c.state='ringing' ORDER BY c.id DESC`, me.id);
+    return sendJson(res, 200, { calls: await Promise.all(rows.map(callOut)) });
+  }
+  const callRoute = p.match(/^\/api\/calls\/(\d+)(?:\/(accept|decline|end|leave|signal|signals))?$/);
+  if (callRoute) {
+    if (needAuth()) return;
+    const callId = +callRoute[1], action = callRoute[2] || null;
+    const call = await freshCall(callId);
+    if (!call) return err(res, 404, 'Call nahi mili');
+    const mine = await callParticipant(callId, me.id);
+    if (!mine) return err(res, 403, 'Tum is call ke participant nahi ho');
+    const out = async () => ({ call: await callOut(await q('SELECT * FROM calls WHERE id=?', callId)) });
+
+    if (!action && method === 'GET') return sendJson(res, 200, await out());
+
+    if (action === 'accept' && method === 'POST') {
+      if (!CALL_ACTIVE_STATES.includes(call.state)) return sendJson(res, 409, { error: 'Call khatam ho chuki hai', ...(await out()) });
+      if (['declined', 'left', 'busy'].includes(mine.state)) return sendJson(res, 409, { error: 'Tum ye call accept nahi kar sakte', ...(await out()) });
+      if (mine.state !== 'accepted') {
+        const t = now();
+        await run("UPDATE call_participants SET state='accepted', joined_at=COALESCE(joined_at,?) WHERE call_id=? AND user_id=?", t, callId, me.id);
+        // Pehla accept: ringing -> connecting; connected_at answer signal par
+        // pakka hota hai, yahan set karne se duration answer-na-aaye tab bhi sahi.
+        await run(`UPDATE calls SET state=CASE WHEN state='ringing' THEN 'connecting' ELSE state END,
+          connected_at=COALESCE(connected_at,?), updated_at=? WHERE id=?`, t, t, callId);
+      }
+      return sendJson(res, 200, await out());
+    }
+    if (action === 'decline' && method === 'POST') {
+      if (CALL_ACTIVE_STATES.includes(call.state)) {
+        if (me.id === call.caller_id) {
+          await run("UPDATE call_participants SET state='left' WHERE call_id=? AND user_id=?", callId, me.id);
+          await finishCall(call, 'ended'); // caller ka decline = call cancel
+        } else {
+          await run("UPDATE call_participants SET state='declined' WHERE call_id=? AND user_id=?", callId, me.id);
+          await run('UPDATE calls SET updated_at=? WHERE id=?', now(), callId);
+          // 1-to-1 (akela callee) ya group me sab decline -> declined band.
+          await maybeFinishAfterDecline(await q('SELECT * FROM calls WHERE id=?', callId));
+        }
+      }
+      return sendJson(res, 200, await out());
+    }
+    if (action === 'end' && method === 'POST') {
+      if (CALL_ACTIVE_STATES.includes(call.state)) {
+        await run("UPDATE call_participants SET state='left' WHERE call_id=? AND user_id=? AND state IN ('accepted','ringing')", callId, me.id);
+        await finishCall(call, 'ended');
+      }
+      return sendJson(res, 200, await out());
+    }
+    if (action === 'leave' && method === 'POST') {
+      if (CALL_ACTIVE_STATES.includes(call.state) && mine.state !== 'left') {
+        const wasAccepted = mine.state === 'accepted';
+        await run("UPDATE call_participants SET state='left' WHERE call_id=? AND user_id=?", callId, me.id);
+        await run('UPDATE calls SET updated_at=? WHERE id=?', now(), callId);
+        const fresh = await q('SELECT * FROM calls WHERE id=?', callId);
+        if (wasAccepted) {
+          const active = (await q("SELECT COUNT(*) c FROM call_participants WHERE call_id=? AND state='accepted'", callId)).c;
+          if (active < 2) await finishCall(fresh, 'ended');
+        } else {
+          // Ringing participant ka leave = decline jaisa (group chalta rahe).
+          await maybeFinishAfterDecline(fresh);
+        }
+      }
+      return sendJson(res, 200, await out());
+    }
+    if (action === 'signal' && method === 'POST') {
+      const toId = +body.toId, kind = String(body.kind || '');
+      if (!['offer', 'answer', 'ice', 'bye'].includes(kind)) return err(res, 400, 'Signal kind offer/answer/ice/bye hona chahiye');
+      if (!toId || toId === me.id) return err(res, 400, 'Invalid toId');
+      if (!await callParticipant(callId, toId)) return err(res, 403, 'Receiver is call ka participant nahi hai');
+      if (!CALL_ACTIVE_STATES.includes(call.state) && kind !== 'bye')
+        return sendJson(res, 409, { error: 'Call khatam ho chuki hai', ...(await out()) });
+      if (body.payload === undefined) return err(res, 400, 'payload chahiye');
+      const payload = typeof body.payload === 'string' ? body.payload : JSON.stringify(body.payload);
+      if (Buffer.byteLength(payload, 'utf8') > 64 * 1024) return err(res, 413, 'Signal payload 64KB se bada hai');
+      const r = await run('INSERT INTO call_signals(call_id,from_id,to_id,kind,payload,created_at) VALUES(?,?,?,?,?,?)',
+        callId, me.id, toId, kind, payload, now());
+      if (kind === 'answer' && call.state === 'connecting')
+        await run("UPDATE calls SET state='connected', connected_at=COALESCE(connected_at,?), updated_at=? WHERE id=?", now(), now(), callId);
+      return sendJson(res, 201, { ok: true, id: Number(r.lastInsertRowid) });
+    }
+    if (action === 'signals' && method === 'GET') {
+      const after = Math.max(0, +url.searchParams.get('after') || 0);
+      const rows = await qa(`SELECT * FROM call_signals WHERE call_id=? AND to_id=? AND id>?
+        ORDER BY id ASC LIMIT 500`, callId, me.id, after);
+      const signals = rows.map((s) => {
+        let payload = s.payload;
+        try { payload = JSON.parse(s.payload); } catch (_) { /* raw string payload */ }
+        return { id: s.id, fromId: s.from_id, toId: s.to_id, kind: s.kind, payload, createdAt: s.created_at };
+      });
+      const summary = await callOut(await q('SELECT * FROM calls WHERE id=?', callId));
+      return sendJson(res, 200, { signals, call: summary, state: summary.state });
+    }
+    return err(res, 404, 'Call route nahi mila');
+  }
+
   // --- Notifications / stats ---
   if (p === '/api/notifications') {
     if (needAuth()) return;
@@ -1126,5 +1364,5 @@ const server = http.createServer(async (req, res) => {
       await new Promise((r) => setTimeout(r, 3000));
     }
   }
-  server.listen(PORT, HOST, () => console.log(`👑 KING Chat v1.3.0 running: http://localhost:${PORT}  (Google Sign-In: ${googleConfigured() ? 'configured ✅' : 'setup screen se keys daalo — Continue with Google dabao'})`));
+  server.listen(PORT, HOST, () => console.log(`👑 KING Chat v2.0.0 running: http://localhost:${PORT}  (Google Sign-In: ${googleConfigured() ? 'configured ✅' : 'setup screen se keys daalo — Continue with Google dabao'})`));
 })();
