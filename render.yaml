@@ -1,13 +1,13 @@
 # KING Chat — Render Blueprint (free web service)
 # Deploy: Render Dashboard -> New -> Blueprint -> is repo/folder ko select karo,
-# ya New -> Web Service -> Node runtime, Build Command khaali, Start Command: node server.js
+# ya New -> Web Service -> Node runtime, Build Command: npm install --omit=dev, Start Command: node server.js
 services:
   - type: web
     name: king-chat
     runtime: node
     plan: free
     region: singapore
-    buildCommand: "true"
+    buildCommand: npm install --omit=dev
     startCommand: node server.js
     healthCheckPath: /api/health
     envVars:
@@ -17,6 +17,11 @@ services:
       # Google Sign-In Client ID (project: KING Chat) — pehle se bana hua hai
       - key: GOOGLE_CLIENT_ID
         value: 656159139661-89m4cqclqafkhnp70v91d2cr2ti5r0vt.apps.googleusercontent.com
+      # PERMANENT DATABASE (Neon free Postgres) — neon.tech par project bana kar
+      # connection string yahan paste karo. Ye set hote hi accounts/data
+      # redeploy par bhi nahi udega. Bina iske local SQLite chalega (data ud sakta hai).
+      - key: DATABASE_URL
+        sync: false
       # Client Secret deploy ke time Render dashboard me paste karo
       # (console.cloud.google.com -> project KING Chat -> Credentials -> "KING Chat Web")
       - key: GOOGLE_CLIENT_SECRET

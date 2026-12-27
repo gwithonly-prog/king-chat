@@ -2,6 +2,7 @@ FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production PORT=3000
 COPY package.json server.js ./
+RUN npm install --omit=dev --no-audit --no-fund
 COPY public ./public
 RUN mkdir -p /app/data /app/uploads && chown -R node:node /app
 USER node
