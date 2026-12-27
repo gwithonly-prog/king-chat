@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>KING Chat — Owner Panel 👑</title>
+<title>KING Chat — Owner Panel</title>
 <link rel="icon" href="/assets/icon-192.png">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}[hidden]{display:none!important}
@@ -39,21 +39,21 @@ tr:last-child td{border-bottom:none}
 <div class="wrap">
   <header>
     <img src="/assets/logo.jpg" alt="KING Chat">
-    <div><h1>KING <span>Chat</span> — Owner Panel 👑</h1><div class="sub" id="who">Loading…</div></div>
+    <div><h1>KING <span>Chat</span> — Owner Panel</h1><div class="sub" id="who">Loading…</div></div>
     <div class="spacer"></div>
-    <button onclick="load()">↻ Refresh</button>
-    <a class="btn" href="/">← App</a>
+    <button onclick="load()">Refresh</button>
+    <a class="btn" href="/">Back to App</a>
   </header>
   <div id="denied" class="card empty" hidden>
-    <div style="font-size:44px">🔒</div>
-    <p id="denied-msg" style="margin:12px 0">Ye panel sirf owner/admin ke liye hai.</p>
+    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#a5ff00" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+    <p id="denied-msg" style="margin:12px 0">This panel is restricted to the owner account.</p>
     <a class="btn grad" href="/" style="display:inline-block">Sign in to the app</a>
   </div>
   <div id="panel" hidden>
     <div class="grid" id="stats"></div>
-    <h2>🆕 Recent Joins</h2>
+    <h2>Recent Joins</h2>
     <div class="card"><table><thead><tr><th>User</th><th>Joined</th><th>Role</th></tr></thead><tbody id="recent"></tbody></table></div>
-    <h2>👥 Saare Users &amp; Permissions</h2>
+    <h2>All Users &amp; Permissions</h2>
     <div class="card"><table><thead><tr><th>User</th><th>Joined</th><th>Last Active</th><th>Role</th><th>Actions</th></tr></thead><tbody id="users"></tbody></table></div>
   </div>
 </div>
@@ -75,22 +75,22 @@ async function load(){
   }
   $('#who').textContent='Owner: @'+me.username+' ('+me.role+')';
   const [st,us]=await Promise.all([api('/api/admin/stats'),api('/api/admin/users')]);
-  const cards=[[st.totalUsers,'Total Users 👥'],[st.joinedToday,'Aaj Join hue 🆕'],[st.joined7d,'7 din me Join 📅'],[st.onlineNow,'Online Abhi 🟢'],[st.totalGroups,'Total Groups 👑'],[st.totalMessages,'Total Messages 💬']];
+  const cards=[[st.totalUsers,'Total Users'],[st.joinedToday,'Joined Today'],[st.joined7d,'Joined (7 days)'],[st.onlineNow,'Online Now'],[st.totalGroups,'Total Groups'],[st.totalMessages,'Total Messages']];
   $('#stats').innerHTML=cards.map(([n,l])=>`<div class="stat"><div class="n">${n}</div><div class="l">${l}</div></div>`).join('');
-  $('#recent').innerHTML=st.recentJoins.map(u=>`<tr><td><b>${esc(u.displayName||u.username)}</b> <span class="muted">@${esc(u.username)}</span></td><td>${fmt(u.createdAt)}</td><td>${rolePill(u)}</td></tr>`).join('')||'<tr><td colspan="3" class="empty">No users yet</td></tr>';
+  $('#recent').innerHTML=st.recentJoins.map(u=>`<tr><td>${u.avatarUrl?`<img src="${u.avatarUrl}" style="width:34px;height:34px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:8px">`:''}<b>${esc(u.displayName||u.username)}</b> <span class="muted">@${esc(u.username)}</span></td><td>${fmt(u.createdAt)}</td><td>${rolePill(u)}</td></tr>`).join('')||'<tr><td colspan="3" class="empty">No users yet</td></tr>';
   $('#users').innerHTML=us.users.map(u=>`<tr>
-    <td>${u.online?'<span class="dot"></span>':''}<b>${esc(u.displayName||u.username)}</b><br><span class="muted small">@${esc(u.username)}${u.email?' • '+esc(u.email):''}</span></td>
+    <td>${u.online?'<span class="dot"></span>':''}${u.avatarUrl?`<img src="${u.avatarUrl}" style="width:38px;height:38px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:8px">`:''}<b>${esc(u.displayName||u.username)}</b><br><span class="muted small">@${esc(u.username)}${u.email?' • '+esc(u.email):''}</span></td>
     <td>${fmt(u.createdAt)}</td><td>${u.online?'<b style="color:#3ddc84">Online</b>':fmt(u.lastSeen)}</td><td>${rolePill(u)}</td>
     <td><div class="actions">${u.id===me.id||u.role==='owner'?'<span class="muted small">—</span>':`
-      ${me.ownerLocked?'':`<button onclick="setRole(${u.id},'${u.role==='admin'?'user':'admin'}')">${u.role==='admin'?'Admin hatao':'Admin banao'}</button>`}
+      ${me.ownerLocked?'':`<button onclick="setRole(${u.id},'${u.role==='admin'?'user':'admin'}')">${u.role==='admin'?'Remove Admin':'Make Admin'}</button>`}
       <button onclick="setDisable(${u.id},${u.disabled?'false':'true'})">${u.disabled?'Enable':'Disable'}</button>
       <button class="danger" onclick="delUser(${u.id},'${esc(u.username)}')">Delete</button>`}
     </div></td></tr>`).join('');
   $('#denied').hidden=true; $('#panel').hidden=false;
 }
 async function act(p,body,msg){try{await api(p,{method:'POST',body});toast(msg);load()}catch(e){toast(e.message)}}
-window.setRole=(id,role)=>act(`/api/admin/users/${id}/role`,{role},role==='admin'?'Admin ban gaya ✅':'Admin hata diya');
-window.setDisable=(id,disabled)=>act(`/api/admin/users/${id}/disable`,{disabled},disabled?'User disable ho gaya 🚫':'User enable ho gaya ✅');
-window.delUser=(id,name)=>{if(confirm('@'+name+' — permanently delete this user? This cannot be undone.'))act(`/api/admin/users/${id}/delete`,{},'User deleted 🗑️')};
+window.setRole=(id,role)=>act(`/api/admin/users/${id}/role`,{role},role==='admin'?'User is now an admin':'Admin access removed');
+window.setDisable=(id,disabled)=>act(`/api/admin/users/${id}/disable`,{disabled},disabled?'User disabled':'User enabled');
+window.delUser=(id,name)=>{if(confirm('@'+name+' — permanently delete this user? This cannot be undone.'))act(`/api/admin/users/${id}/delete`,{},'User deleted')};
 load();
 </script></body></html>
