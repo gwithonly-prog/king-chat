@@ -1,5 +1,5 @@
 'use strict';
-/* KING Chat v1.2.1 — Node server; DATABASE_URL par permanent Postgres (Neon), warna local SQLite */
+/* KING Chat v1.3.0 — Node server; DATABASE_URL par permanent Postgres (Neon), warna local SQLite */
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS users(
   username TEXT UNIQUE, display_name TEXT NOT NULL DEFAULT '',
   email TEXT UNIQUE, google_id TEXT UNIQUE, password_hash TEXT,
   avatar_emoji TEXT NOT NULL DEFAULT '👑', avatar_color TEXT NOT NULL DEFAULT '#168BFF',
-  avatar_file TEXT, bio TEXT NOT NULL DEFAULT '',
+  avatar_file TEXT, avatar_data TEXT, avatar_mime TEXT, avatar_updated BIGINT NOT NULL DEFAULT 0, bio TEXT NOT NULL DEFAULT '',
   profile_complete INTEGER NOT NULL DEFAULT 0,
   privacy_msg TEXT NOT NULL DEFAULT 'friends',
   notif_enabled INTEGER NOT NULL DEFAULT 1,
@@ -83,6 +83,8 @@ CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY AUTOINCREMENT, conv_i
 CREATE TABLE IF NOT EXISTS poll_votes(message_id INTEGER NOT NULL, user_id INTEGER NOT NULL, option_idx INTEGER NOT NULL, PRIMARY KEY(message_id,user_id));
 CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', is_read INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS typing(conv_id INTEGER NOT NULL, user_id INTEGER NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(conv_id,user_id));
+CREATE TABLE IF NOT EXISTS password_resets(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, code_hash TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS password_resets(id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL, code_hash TEXT NOT NULL, expires BIGINT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, created_at BIGINT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_msg_conv ON messages(conv_id,id);
 CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id,id);
 `;
@@ -93,7 +95,7 @@ CREATE TABLE IF NOT EXISTS users(
   username TEXT UNIQUE, display_name TEXT NOT NULL DEFAULT '',
   email TEXT UNIQUE, google_id TEXT UNIQUE, password_hash TEXT,
   avatar_emoji TEXT NOT NULL DEFAULT '👑', avatar_color TEXT NOT NULL DEFAULT '#168BFF',
-  avatar_file TEXT, bio TEXT NOT NULL DEFAULT '',
+  avatar_file TEXT, avatar_data TEXT, avatar_mime TEXT, avatar_updated BIGINT NOT NULL DEFAULT 0, bio TEXT NOT NULL DEFAULT '',
   profile_complete INTEGER NOT NULL DEFAULT 0,
   privacy_msg TEXT NOT NULL DEFAULT 'friends',
   notif_enabled INTEGER NOT NULL DEFAULT 1,
@@ -118,7 +120,7 @@ CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id,id);
 `;
 let db = null;      // node:sqlite (local mode)
 let pgPool = null;  // pg Pool (permanent mode)
-const TABLES_WITH_ID = new Set(['users', 'friend_requests', 'conversations', 'attachments', 'messages', 'notifications']);
+const TABLES_WITH_ID = new Set(['users', 'password_resets', 'friend_requests', 'conversations', 'attachments', 'messages', 'notifications']);
 function pgify(sql) {
   let s = sql, ignore = false;
   if (/^\s*INSERT OR IGNORE INTO/i.test(s)) { s = s.replace(/INSERT OR IGNORE INTO/i, 'INSERT INTO'); ignore = true; }
@@ -186,6 +188,8 @@ async function initDb() {
     pgPool = new Pool({ connectionString: url, ssl: local ? false : { rejectUnauthorized: false }, max: 5 });
     await pgPool.query(SCHEMA_PG);
     try { await pgPool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS language TEXT NOT NULL DEFAULT 'en'"); } catch (_) {}
+    for (const col of ["avatar_data TEXT", "avatar_mime TEXT", "avatar_updated BIGINT NOT NULL DEFAULT 0"])
+      try { await pgPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ${col}`); } catch (_) {}
     console.log('[db] Postgres permanent database connected ✅');
   } else {
     db = new DatabaseSync(path.join(DATA_DIR, 'kingchat.db'));
@@ -195,6 +199,8 @@ async function initDb() {
     try { db.exec("ALTER TABLE users ADD COLUMN language TEXT NOT NULL DEFAULT 'en'"); } catch (_) {}
     try { db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'"); } catch (_) {}
     try { db.exec("ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0"); } catch (_) {}
+    for (const col of ["avatar_data TEXT", "avatar_mime TEXT", "avatar_updated INTEGER NOT NULL DEFAULT 0"])
+      try { db.exec(`ALTER TABLE users ADD COLUMN ${col}`); } catch (_) {}
     setInterval(checkpointDb, 60000).unref();
     console.log('[db] Local SQLite database (DATABASE_URL set karne par permanent Postgres chalega)');
   }
@@ -251,7 +257,7 @@ function pubUser(u) {
   return {
     id: u.id, username: u.username, displayName: u.display_name, email: u.email || null,
     avatarEmoji: u.avatar_emoji, avatarColor: u.avatar_color,
-    avatarUrl: u.avatar_file ? `/api/avatar/${u.id}` : null,
+    avatarUrl: (u.avatar_data || u.avatar_file) ? `/api/users/${u.id}/avatar?v=${u.avatar_updated || 0}` : null,
     bio: u.bio, profileComplete: !!u.profile_complete,
     privacyMsg: u.privacy_msg, notifEnabled: !!u.notif_enabled, accent: u.accent, theme: u.theme || 'dark', language: u.language || 'en',
     online: now() - u.last_seen < 45000, lastSeen: u.last_seen, createdAt: u.created_at,
@@ -261,6 +267,7 @@ function pubUser(u) {
   };
 }
 async function notify(userId, type, title, body = '') {
+  title = String(title).replace(/[\u{1F000}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu, '').replace(/\s+/g, ' ').trim();
   const u = await q('SELECT notif_enabled FROM users WHERE id=?', userId);
   if (u && !u.notif_enabled && type === 'message') return;
   await run('INSERT INTO notifications(user_id,type,title,body,created_at) VALUES(?,?,?,?,?)', userId, type, title, body, now());
@@ -289,6 +296,55 @@ function readBody(req, limit = 22 * 1024 * 1024) {
   });
 }
 
+
+
+// ---------- Email (password reset) ----------
+// SMTP env: SMTP_HOST, SMTP_PORT (587 default), SMTP_USER, SMTP_PASS,
+// SMTP_FROM (default SMTP_USER), SMTP_SECURE=1 for port 465.
+// SMTP_MOCK_FILE (dev/test only): email JSON us file me likhta hai, bhejta nahi.
+const smtpConfigured = () => !!(process.env.SMTP_MOCK_FILE || (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS));
+async function sendEmail(to, subject, html, text) {
+  if (process.env.SMTP_MOCK_FILE) {
+    fs.appendFileSync(process.env.SMTP_MOCK_FILE, JSON.stringify({ to, subject, html, text, at: now() }) + '\n');
+    return;
+  }
+  if (!smtpConfigured()) throw new Error('SMTP not configured');
+  const nodemailer = require('nodemailer');
+  const port = parseInt(process.env.SMTP_PORT || '587', 10);
+  const transport = nodemailer.createTransport({
+    host: process.env.SMTP_HOST, port,
+    secure: process.env.SMTP_SECURE === '1' || port === 465,
+    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+  });
+  await transport.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to, subject, html, text });
+}
+function resetEmailHtml(name, code) {
+  return `<!doctype html><html><body style="margin:0;background:#05070d;font-family:Arial,Helvetica,sans-serif;color:#ffffff">
+  <div style="max-width:520px;margin:0 auto;padding:36px 24px">
+    <div style="text-align:center"><div style="font-size:34px;font-weight:900;letter-spacing:1px">KING <span style="color:#a5ff00;font-style:italic">Chat</span></div>
+    <div style="color:#9aa7bd;letter-spacing:2px;font-size:12px;margin-top:4px">CONNECT • CHAT • SHARE</div></div>
+    <div style="background:#0b1122;border:1px solid rgba(255,255,255,.12);border-radius:20px;padding:30px;margin-top:28px">
+      <h1 style="font-size:22px;margin:0 0 12px">Reset your password</h1>
+      <p style="color:#c7d2e4;line-height:1.65;margin:0">Hello ${name},</p>
+      <p style="color:#c7d2e4;line-height:1.65">We received a request to reset your KING Chat password. Enter the verification code below in the app:</p>
+      <div style="text-align:center;margin:26px 0"><span style="display:inline-block;background:linear-gradient(90deg,#a5ff00,#00e5ff,#168bff);color:#04140a;font-size:36px;font-weight:900;letter-spacing:10px;padding:16px 26px 16px 36px;border-radius:16px">${code}</span></div>
+      <p style="color:#c7d2e4;line-height:1.65">This code expires in <b>10 minutes</b>. If you did not request a password reset, you can safely ignore this email — your password will not change.</p>
+      <p style="color:#9aa7bd;font-size:13px;line-height:1.6">Never share this code with anyone. KING Chat will never ask for it outside the app.</p>
+    </div>
+    <p style="text-align:center;color:#66738a;font-size:12px;margin-top:22px">KING Chat — Connect • Chat • Share</p>
+  </div></body></html>`;
+}
+const escHtml = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// simple in-memory rate limit: key -> [timestamps]
+const rateBuckets = new Map();
+function rateLimited(key, max, windowMs) {
+  const t = now();
+  const arr = (rateBuckets.get(key) || []).filter((x) => t - x < windowMs);
+  if (arr.length >= max) { rateBuckets.set(key, arr); return true; }
+  arr.push(t); rateBuckets.set(key, arr);
+  return false;
+}
+const clientIp = (req) => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
 
 // ---------- Domain helpers ----------
 async function convSummary(conv, meId) {
@@ -382,8 +438,8 @@ async function handleApi(req, res, url) {
   const me = await authUser(req);
   const needAuth = () => { if (!me) { err(res, 401, 'Login karo pehle'); return true; } return false; };
 
-  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'KING Chat', version: '1.2.2', googleConfigured: googleConfigured(), database: USE_PG ? 'postgres' : 'sqlite', ownerLocked: ownerLocked() });
-  if (p === '/api/config') return sendJson(res, 200, { googleConfigured: googleConfigured(), redirectUri: googleRedirectUri(req), maxUploadMB: 15, ownerLocked: ownerLocked() });
+  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'KING Chat', version: '1.3.0', googleConfigured: googleConfigured(), database: USE_PG ? 'postgres' : 'sqlite', ownerLocked: ownerLocked(), smtpConfigured: smtpConfigured() });
+  if (p === '/api/config') return sendJson(res, 200, { googleConfigured: googleConfigured(), redirectUri: googleRedirectUri(req), maxUploadMB: 15, ownerLocked: ownerLocked(), smtpConfigured: smtpConfigured() });
 
   // --- Google setup: King apni Client ID/Secret ek baar yahan paste karta hai ---
   if (p === '/api/setup/google' && method === 'POST') {
@@ -440,6 +496,64 @@ async function handleApi(req, res, url) {
   }
 
 
+
+  // --- Forgot / reset / change password ---
+  if (p === '/api/auth/forgot-password' && method === 'POST') {
+    if (!smtpConfigured()) return err(res, 503, 'Password reset by email is not configured on this server yet. Please contact the app owner.');
+    const email = String(body.email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return err(res, 400, 'Please enter a valid email address.');
+    if (rateLimited('forgot:' + clientIp(req) + ':' + email, 5, 3600e3))
+      return err(res, 429, 'Too many reset requests. Please try again later.');
+    const generic = { ok: true, message: 'If an account exists for this email, a verification code has been sent to it.' };
+    const u = await q('SELECT * FROM users WHERE lower(email)=lower(?)', email);
+    if (!u || u.disabled) return sendJson(res, 200, generic); // email exists hai ya nahi, reveal nahi
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    await run('DELETE FROM password_resets WHERE user_id=?', u.id);
+    await run('INSERT INTO password_resets(user_id,code_hash,expires,attempts,created_at) VALUES(?,?,?,0,?)',
+      u.id, sha(code + ':' + u.id), now() + 10 * 60e3, now());
+    try {
+      await sendEmail(email, 'Your KING Chat password reset code',
+        resetEmailHtml(escHtml(u.display_name || u.username || 'there'), code),
+        `Hello ${u.display_name || u.username || 'there'},\n\nYour KING Chat password reset code is: ${code}\nIt expires in 10 minutes. If you did not request this, ignore this email.\n\nKING Chat — Connect • Chat • Share`);
+    } catch (e) {
+      console.error('[email] reset code send fail:', e.message);
+      await run('DELETE FROM password_resets WHERE user_id=?', u.id);
+      return err(res, 502, 'We could not send the email right now. Please try again in a few minutes.');
+    }
+    return sendJson(res, 200, generic);
+  }
+  if (p === '/api/auth/reset-password' && method === 'POST') {
+    const email = String(body.email || '').trim().toLowerCase();
+    const code = String(body.code || '').trim();
+    const newPassword = String(body.newPassword || '');
+    if (newPassword.length < 6) return err(res, 400, 'Password must be at least 6 characters.');
+    if (rateLimited('reset:' + clientIp(req) + ':' + email, 10, 3600e3))
+      return err(res, 429, 'Too many attempts. Please try again later.');
+    const u = await q('SELECT * FROM users WHERE lower(email)=lower(?)', email);
+    const bad = () => err(res, 400, 'The code is incorrect or has expired. Please request a new code.');
+    if (!u) return bad();
+    const r = await q('SELECT * FROM password_resets WHERE user_id=? ORDER BY id DESC LIMIT 1', u.id);
+    if (!r || r.expires < now() || r.attempts >= 5) { if (r) await run('DELETE FROM password_resets WHERE id=?', r.id); return bad(); }
+    const okCode = /^[0-9]{6}$/.test(code) &&
+      crypto.timingSafeEqual(Buffer.from(sha(code + ':' + u.id)), Buffer.from(r.code_hash));
+    if (!okCode) { await run('UPDATE password_resets SET attempts=attempts+1 WHERE id=?', r.id); return bad(); }
+    await run('UPDATE users SET password_hash=? WHERE id=?', hashPassword(newPassword), u.id);
+    await run('DELETE FROM password_resets WHERE user_id=?', u.id);
+    await run('DELETE FROM sessions WHERE user_id=?', u.id); // sab devices logout, naya password se login
+    return sendJson(res, 200, { ok: true, message: 'Your password has been reset. Please sign in with your new password.' });
+  }
+  if (p === '/api/auth/change-password' && method === 'POST') {
+    if (needAuth()) return;
+    const newPassword = String(body.newPassword || '');
+    if (newPassword.length < 6) return err(res, 400, 'Password must be at least 6 characters.');
+    if (me.password_hash && !verifyPassword(String(body.currentPassword || ''), me.password_hash))
+      return err(res, 401, 'Your current password is incorrect.');
+    await run('UPDATE users SET password_hash=? WHERE id=?', hashPassword(newPassword), me.id);
+    const t = cookie(req, 'kc_session');
+    if (t) await run('DELETE FROM sessions WHERE user_id=? AND token_hash!=?', me.id, sha(t));
+    return sendJson(res, 200, { ok: true, message: 'Your password has been changed.' });
+  }
+
   // --- Google native sign-in (Android app ke andar, browser nahi) ---
   if (p === '/api/auth/google/native' && method === 'POST') {
     const idToken = String(body.idToken || '');
@@ -465,6 +579,7 @@ async function handleApi(req, res, url) {
   // --- Owner/Admin panel ---
   if (p.startsWith('/api/admin/')) {
     if (needAuth()) return;
+    await syncOwnerRoles();
     if (!isAdminUser(me)) return err(res, 403, OWNER_EMAIL ? 'Access denied. The Owner Panel is restricted to the owner account.' : 'Sirf owner/admin ke liye hai');
     const dayStart = new Date(); dayStart.setHours(0,0,0,0);
     if (p === '/api/admin/stats') {
@@ -521,18 +636,22 @@ async function handleApi(req, res, url) {
     if (!USERNAME_RE.test(username)) return err(res, 400, 'Username 3-20 characters, sirf letters/numbers/_');
     const taken = await q('SELECT id FROM users WHERE lower(username)=lower(?) AND id!=?', username, me.id);
     if (taken) return err(res, 409, 'Ye username already taken hai');
-    let avatarFile = me.avatar_file;
+    // Avatar DATABASE me save hota hai (base64) — disk ephemeral hai,
+    // isliye file wala avatar dusro ko nahi dikhta tha / redeploy par ud jata tha.
+    let avatarData = me.avatar_data || null, avatarMime = me.avatar_mime || null, avatarUpdated = me.avatar_updated || 0;
+    if (body.removeAvatar) { avatarData = null; avatarMime = null; avatarUpdated = now(); }
     if (body.avatarImage && body.avatarImage.dataBase64) {
-      const mime = String(body.avatarImage.mime || '');
-      if (!mime.startsWith('image/')) return err(res, 400, 'Avatar image honi chahiye');
+      const mime = String(body.avatarImage.mime || '').toLowerCase();
+      if (!/^image\/(png|jpe?g|webp|gif)$/.test(mime)) return err(res, 400, 'Profile photo must be a PNG, JPG, WebP or GIF image.');
       const buf = Buffer.from(body.avatarImage.dataBase64, 'base64');
-      if (buf.length > 3 * 1024 * 1024) return err(res, 400, 'Avatar 3MB se chhota rakho');
-      avatarFile = 'avatar-' + me.id + '-' + crypto.randomBytes(6).toString('hex') + (mime.includes('png') ? '.png' : '.jpg');
-      fs.writeFileSync(path.join(UPLOAD_DIR, avatarFile), buf);
+      if (!buf.length) return err(res, 400, 'Profile photo is empty.');
+      if (buf.length > 3 * 1024 * 1024) return err(res, 400, 'Profile photo must be smaller than 3 MB.');
+      avatarData = buf.toString('base64'); avatarMime = mime; avatarUpdated = now();
     }
-    await run(`UPDATE users SET username=?,display_name=?,bio=?,avatar_emoji=?,avatar_color=?,avatar_file=?,profile_complete=1 WHERE id=?`,
+    await run(`UPDATE users SET username=?,display_name=?,bio=?,avatar_emoji=?,avatar_color=?,avatar_data=?,avatar_mime=?,avatar_updated=?,avatar_file=NULL,profile_complete=1 WHERE id=?`,
       username, String(body.displayName || username).slice(0, 40), String(body.bio || '').slice(0, 160),
-      String(body.avatarEmoji || '👑').slice(0, 8), String(body.avatarColor || '#168BFF').slice(0, 16), avatarFile, me.id);
+      String(body.avatarEmoji || '👑').slice(0, 8), String(body.avatarColor || '#168BFF').slice(0, 16),
+      avatarData, avatarMime, avatarUpdated, me.id);
     checkpointDb(); // profile_complete=1 pakka disk par save
     return sendJson(res, 200, { user: pubUser(await q('SELECT * FROM users WHERE id=?', me.id)) });
   }
@@ -553,17 +672,24 @@ async function handleApi(req, res, url) {
     await run('DELETE FROM friendships WHERE a=? OR b=?', me.id, me.id);
     await run('DELETE FROM friend_requests WHERE from_id=? OR to_id=?', me.id, me.id);
     await run('DELETE FROM notifications WHERE user_id=?', me.id);
-    await run('UPDATE users SET username=NULL,email=NULL,google_id=NULL,password_hash=NULL,display_name=?,bio=? WHERE id=?', 'Deleted User', '', me.id);
+    await run('UPDATE users SET username=NULL,email=NULL,google_id=NULL,password_hash=NULL,display_name=?,bio=?,avatar_data=NULL,avatar_mime=NULL,avatar_file=NULL WHERE id=?', 'Deleted User', '', me.id);
     await clearSession(req, res);
     return sendJson(res, 200, { ok: true });
   }
-  const avatarMatch = p.match(/^\/api\/avatar\/(\d+)$/);
+  const avatarMatch = p.match(/^\/api\/(?:users\/)?(\d+)\/avatar$/) || p.match(/^\/api\/avatar\/(\d+)$/);
   if (avatarMatch) {
-    const u = await q('SELECT avatar_file FROM users WHERE id=?', +avatarMatch[1]);
-    if (!u || !u.avatar_file) return err(res, 404, 'No avatar');
+    // Profile photo sabko dikhti hai (friends, chat header, groups, discover)
+    const u = await q('SELECT avatar_data,avatar_mime,avatar_file,avatar_updated FROM users WHERE id=?', +avatarMatch[1]);
+    if (!u) return err(res, 404, 'No avatar');
+    if (u.avatar_data) {
+      const buf = Buffer.from(u.avatar_data, 'base64');
+      res.writeHead(200, { 'Content-Type': u.avatar_mime || 'image/jpeg', 'Content-Length': buf.length, 'Cache-Control': 'public, max-age=86400' });
+      return res.end(buf);
+    }
+    if (!u.avatar_file) return err(res, 404, 'No avatar');
     const fp = path.join(UPLOAD_DIR, path.basename(u.avatar_file));
     if (!fs.existsSync(fp)) return err(res, 404, 'No avatar');
-    res.writeHead(200, { 'Content-Type': fp.endsWith('.png') ? 'image/png' : 'image/jpeg', 'Cache-Control': 'private, max-age=3600' });
+    res.writeHead(200, { 'Content-Type': fp.endsWith('.png') ? 'image/png' : 'image/jpeg', 'Cache-Control': 'public, max-age=3600' });
     return fs.createReadStream(fp).pipe(res);
   }
 
@@ -1000,5 +1126,5 @@ const server = http.createServer(async (req, res) => {
       await new Promise((r) => setTimeout(r, 3000));
     }
   }
-  server.listen(PORT, HOST, () => console.log(`👑 KING Chat v1.2.1 running: http://localhost:${PORT}  (Google Sign-In: ${googleConfigured() ? 'configured ✅' : 'setup screen se keys daalo — Continue with Google dabao'})`));
+  server.listen(PORT, HOST, () => console.log(`👑 KING Chat v1.3.0 running: http://localhost:${PORT}  (Google Sign-In: ${googleConfigured() ? 'configured ✅' : 'setup screen se keys daalo — Continue with Google dabao'})`));
 })();

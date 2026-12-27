@@ -35,3 +35,15 @@ services:
       # Sirf wahi verified Google account Owner Panel khol payega.
       - key: OWNER_EMAIL
         sync: false
+      # Password reset email (Gmail SMTP ya koi bhi SMTP). Gmail ke liye
+      # Google Account -> Security -> App passwords se 16-char app password banao.
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        sync: false
