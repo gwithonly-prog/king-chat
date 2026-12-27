@@ -114,10 +114,16 @@ function verifyPassword(pw, stored) {
   return crypto.timingSafeEqual(calc, Buffer.from(hash, 'hex'));
 }
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
-function createSession(res, userId) {
+const SESSION_DAYS = 180; // ek baar login = 180 din, jab tak khud logout na kare
+function sessionCookie(req, token, maxAge) {
+  const https = req.headers['x-forwarded-proto'] === 'https' || (req.socket && req.socket.encrypted);
+  return `kc_session=${token}; HttpOnly; Path=/; Max-Age=${maxAge}; Expires=${new Date(now() + maxAge * 1000).toUTCString()}; SameSite=Lax${https ? '; Secure' : ''}`;
+}
+function createSession(req, res, userId) {
   const token = crypto.randomBytes(32).toString('hex');
-  run('INSERT INTO sessions(token_hash,user_id,expires) VALUES(?,?,?)', sha(token), userId, now() + 30 * 864e5);
-  res.setHeader('Set-Cookie', `kc_session=${token}; HttpOnly; Path=/; Max-Age=${30 * 86400}; SameSite=Lax`);
+  run('INSERT INTO sessions(token_hash,user_id,expires) VALUES(?,?,?)', sha(token), userId, now() + SESSION_DAYS * 864e5);
+  res.setHeader('Set-Cookie', sessionCookie(req, token, SESSION_DAYS * 86400));
+  return token;
 }
 function clearSession(req, res) {
   const t = cookie(req, 'kc_session');
@@ -273,7 +279,7 @@ async function handleApi(req, res, url) {
   const me = authUser(req);
   const needAuth = () => { if (!me) { err(res, 401, 'Login karo pehle'); return true; } return false; };
 
-  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'KING Chat', version: '1.1.5', googleConfigured: googleConfigured() });
+  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'KING Chat', version: '1.1.6', googleConfigured: googleConfigured() });
   if (p === '/api/config') return sendJson(res, 200, { googleConfigured: googleConfigured(), redirectUri: googleRedirectUri(req), maxUploadMB: 15 });
 
   // --- Google setup: King apni Client ID/Secret ek baar yahan paste karta hai ---
@@ -305,8 +311,8 @@ async function handleApi(req, res, url) {
     const role = (OWNER_USERNAME && username.toLowerCase() === OWNER_USERNAME) ? 'owner' : firstUserRole();
     const r = run(`INSERT INTO users(username,display_name,password_hash,profile_complete,role,last_seen,created_at) VALUES(?,?,?,?,?,?,?)`,
       username, displayName, hashPassword(password), 0, role, now(), now());
-    createSession(res, Number(r.lastInsertRowid));
-    return sendJson(res, 201, { user: pubUser(q('SELECT * FROM users WHERE id=?', Number(r.lastInsertRowid))) });
+    const sessionToken = createSession(req, res, Number(r.lastInsertRowid));
+    return sendJson(res, 201, { sessionToken, user: pubUser(q('SELECT * FROM users WHERE id=?', Number(r.lastInsertRowid))) });
   }
   if (p === '/api/auth/login' && method === 'POST') {
     const username = String(body.username || '').trim();
@@ -315,11 +321,11 @@ async function handleApi(req, res, url) {
     if (u.disabled) return err(res, 403, 'Ye account owner ne disable kar diya hai');
     if (OWNER_USERNAME && String(u.username).toLowerCase() === OWNER_USERNAME && u.role !== 'owner') { run("UPDATE users SET role='owner' WHERE id=?", u.id); u.role = 'owner'; }
     run('UPDATE users SET last_seen=? WHERE id=?', now(), u.id);
-    createSession(res, u.id);
-    return sendJson(res, 200, { user: pubUser(u) });
+    const sessionToken = createSession(req, res, u.id);
+    return sendJson(res, 200, { sessionToken, user: pubUser(u) });
   }
   if (p === '/api/auth/logout' && method === 'POST') { clearSession(req, res); return sendJson(res, 200, { ok: true }); }
-  if (p === '/api/auth/me') { if (needAuth()) return; return sendJson(res, 200, { user: pubUser(me) }); }
+  if (p === '/api/auth/me') { if (needAuth()) return; return sendJson(res, 200, { user: pubUser(me), sessionToken: cookie(req, 'kc_session') }); }
   if (p === '/api/auth/username-available') {
     const username = String(url.searchParams.get('username') || '').trim();
     if (!USERNAME_RE.test(username)) return sendJson(res, 200, { available: false, reason: '3-20 chars, letters/numbers/_' });
@@ -743,7 +749,7 @@ function handleGoogle(req, res, url) {
   }
   GOOGLE.redirect = googleRedirectUri(req);
   if (url.pathname === '/auth/google') {
-    const state = crypto.randomBytes(16).toString('hex');
+    const state = crypto.randomBytes(16).toString('hex') + (url.searchParams.get('app') === '1' ? '.app' : '');
     res.setHeader('Set-Cookie', `kc_oauth_state=${state}; HttpOnly; Path=/; Max-Age=600; SameSite=Lax`);
     const params = new URLSearchParams({
       client_id: GOOGLE.id, redirect_uri: GOOGLE.redirect, response_type: 'code',
@@ -780,8 +786,11 @@ function handleGoogle(req, res, url) {
           run('UPDATE users SET google_id=? WHERE id=?', info.sub, user.id);
         }
         if (user.disabled) throw new Error('Ye account owner ne disable kar diya hai');
-        createSession(res, user.id);
-        res.writeHead(302, { Location: '/' });
+        const sessionToken = createSession(req, res, user.id);
+        // App se aaya login browser me hua tha; token deep-link se app ko wapas do
+        // taaki session WebView me bhi save ho jaye (kill/reopen par login na maange).
+        const dest = state.endsWith('.app') ? 'kingchat://auth?token=' + sessionToken : '/';
+        res.writeHead(302, { Location: dest });
         res.end();
       } catch (e) {
         res.writeHead(302, { Location: '/?google_error=' + encodeURIComponent(e.message) });
