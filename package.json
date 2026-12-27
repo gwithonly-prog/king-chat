@@ -1,9 +1,13 @@
 {
   "name": "king-chat",
-  "version": "1.1.6",
-  "description": "KING Chat — Connect, Chat, Share. Premium chat app for King and friends.",
+  "version": "1.1.7",
+  "description": "KING Chat \u2014 Connect, Chat, Share. Premium chat app for King and friends.",
   "main": "server.js",
-  "scripts": { "start": "node server.js" },
-  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "license": "MIT"
 }

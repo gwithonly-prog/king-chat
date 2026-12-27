@@ -1,5 +1,5 @@
 'use strict';
-/* KING Chat v1.1.5 — zero-dependency Node server (built-ins only) */
+/* KING Chat v1.1.7 — zero-dependency Node server (built-ins only) */
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -51,7 +51,7 @@ function googleRedirectUri(req) {
 // ---------- Database ----------
 const db = new DatabaseSync(path.join(DATA_DIR, 'kingchat.db'));
 db.exec(`
-PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA wal_autocheckpoint=100; PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   username TEXT UNIQUE, display_name TEXT NOT NULL DEFAULT '',
@@ -87,6 +87,11 @@ const now = () => Date.now();
 const q = (sql, ...p) => db.prepare(sql).get(...p);
 const qa = (sql, ...p) => db.prepare(sql).all(...p);
 const run = (sql, ...p) => db.prepare(sql).run(...p);
+// WAL data main .db file me flush karte raho taaki account/profile save
+// crash ya restart par bhi pakka bacha rahe (data sirf -wal me na atke).
+const checkpointDb = () => { try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch (_) {} };
+setInterval(checkpointDb, 60000).unref();
+process.on('SIGTERM', () => { checkpointDb(); process.exit(0); });
 // ---------- Owner/Admin ----------
 const OWNER_USERNAME = String(process.env.OWNER_USERNAME || '').trim().toLowerCase();
 const isAdminUser = (u) => !!u && (u.role === 'owner' || u.role === 'admin' || (OWNER_USERNAME && String(u.username || '').toLowerCase() === OWNER_USERNAME));
@@ -279,7 +284,7 @@ async function handleApi(req, res, url) {
   const me = authUser(req);
   const needAuth = () => { if (!me) { err(res, 401, 'Login karo pehle'); return true; } return false; };
 
-  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'KING Chat', version: '1.1.6', googleConfigured: googleConfigured() });
+  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'KING Chat', version: '1.1.7', googleConfigured: googleConfigured() });
   if (p === '/api/config') return sendJson(res, 200, { googleConfigured: googleConfigured(), redirectUri: googleRedirectUri(req), maxUploadMB: 15 });
 
   // --- Google setup: King apni Client ID/Secret ek baar yahan paste karta hai ---
@@ -305,12 +310,15 @@ async function handleApi(req, res, url) {
     const username = String(body.username || '').trim();
     const password = String(body.password || '');
     const displayName = String(body.displayName || username).trim().slice(0, 40);
+    const email = String(body.email || '').trim().toLowerCase() || null;
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return err(res, 400, 'Email sahi nahi lag rahi');
+    if (email && q('SELECT 1 x FROM users WHERE lower(email)=lower(?)', email)) return err(res, 409, 'Ye email pehle se registered hai — Google se login karo ya username se sign in karo');
     if (!USERNAME_RE.test(username)) return err(res, 400, 'Username 3-20 characters, sirf letters/numbers/_ allowed');
     if (password.length < 6) return err(res, 400, 'Password kam se kam 6 characters ka rakho');
     if (q('SELECT 1 x FROM users WHERE lower(username)=lower(?)', username)) return err(res, 409, 'Ye username already taken hai');
     const role = (OWNER_USERNAME && username.toLowerCase() === OWNER_USERNAME) ? 'owner' : firstUserRole();
-    const r = run(`INSERT INTO users(username,display_name,password_hash,profile_complete,role,last_seen,created_at) VALUES(?,?,?,?,?,?,?)`,
-      username, displayName, hashPassword(password), 0, role, now(), now());
+    const r = run(`INSERT INTO users(username,display_name,email,password_hash,profile_complete,role,last_seen,created_at) VALUES(?,?,?,?,?,?,?,?)`,
+      username, displayName, email, hashPassword(password), 0, role, now(), now());
     const sessionToken = createSession(req, res, Number(r.lastInsertRowid));
     return sendJson(res, 201, { sessionToken, user: pubUser(q('SELECT * FROM users WHERE id=?', Number(r.lastInsertRowid))) });
   }
@@ -403,6 +411,7 @@ async function handleApi(req, res, url) {
     run(`UPDATE users SET username=?,display_name=?,bio=?,avatar_emoji=?,avatar_color=?,avatar_file=?,profile_complete=1 WHERE id=?`,
       username, String(body.displayName || username).slice(0, 40), String(body.bio || '').slice(0, 160),
       String(body.avatarEmoji || '👑').slice(0, 8), String(body.avatarColor || '#168BFF').slice(0, 16), avatarFile, me.id);
+    checkpointDb(); // profile_complete=1 pakka disk par save
     return sendJson(res, 200, { user: pubUser(q('SELECT * FROM users WHERE id=?', me.id)) });
   }
   if (p === '/api/settings' && method === 'POST') {
@@ -764,27 +773,43 @@ function handleGoogle(req, res, url) {
         const code = url.searchParams.get('code');
         const state = url.searchParams.get('state');
         if (!code || !state || state !== cookie(req, 'kc_oauth_state')) throw new Error('Invalid OAuth state');
-        const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+        const tokenRes = await fetch(process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token', {
           method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams({ code, client_id: GOOGLE.id, client_secret: GOOGLE.secret, redirect_uri: GOOGLE.redirect, grant_type: 'authorization_code' }),
         });
         const tokens = await tokenRes.json();
         if (!tokens.access_token) throw new Error('Google token exchange fail: ' + JSON.stringify(tokens).slice(0, 200));
-        const infoRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', { headers: { Authorization: 'Bearer ' + tokens.access_token } });
+        const infoRes = await fetch(process.env.GOOGLE_USERINFO_URL || 'https://openidconnect.googleapis.com/v1/userinfo', { headers: { Authorization: 'Bearer ' + tokens.access_token } });
         const info = await infoRes.json();
         if (!info.sub) throw new Error('Google userinfo fail');
-        let user = q('SELECT * FROM users WHERE google_id=?', info.sub) || (info.email ? q('SELECT * FROM users WHERE lower(email)=lower(?)', info.email) : null);
+        // Wahi Google account (sub) hamesha wahi KING Chat account khole —
+        // setup sirf pehli baar, uske baad seedha app. Email match ho to
+        // purane username/password account se link kar do, naya mat banao.
+        const gEmail = info.email ? String(info.email).trim().toLowerCase() : null;
+        const emailVerified = info.email_verified === true || info.email_verified === 'true';
+        let user = q('SELECT * FROM users WHERE google_id=?', String(info.sub));
+        if (!user && gEmail && emailVerified) user = q('SELECT * FROM users WHERE lower(email)=lower(?)', gEmail);
         if (!user) {
-          const base = (info.email || 'king').split('@')[0].replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 16) || 'king';
+          const base = (gEmail || 'king').split('@')[0].replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 16) || 'king';
           let username = base.length >= 3 ? base : base + '_king';
           let n = 1;
           while (q('SELECT 1 x FROM users WHERE lower(username)=lower(?)', username)) username = base.slice(0, 14) + '_' + (++n);
-          const r = run(`INSERT INTO users(username,display_name,email,google_id,profile_complete,role,last_seen,created_at) VALUES(?,?,?,?,0,?,?,?)`,
-            username, info.name || username, info.email || null, info.sub, firstUserRole(), now(), now());
-          user = q('SELECT * FROM users WHERE id=?', Number(r.lastInsertRowid));
-        } else if (!user.google_id) {
-          run('UPDATE users SET google_id=? WHERE id=?', info.sub, user.id);
+          try {
+            const r = run(`INSERT INTO users(username,display_name,email,google_id,profile_complete,role,last_seen,created_at) VALUES(?,?,?,?,0,?,?,?)`,
+              username, info.name || username, emailVerified ? gEmail : null, String(info.sub), firstUserRole(), now(), now());
+            user = q('SELECT * FROM users WHERE id=?', Number(r.lastInsertRowid));
+          } catch (e) {
+            // Double callback / race: account ban chuka hai, wahi utha lo
+            user = q('SELECT * FROM users WHERE google_id=?', String(info.sub));
+            if (!user) throw e;
+          }
+          checkpointDb();
         }
+        // Link + khaali fields bharo; profile_complete ko kabhi reset mat karo
+        run(`UPDATE users SET google_id=COALESCE(google_id,?), email=COALESCE(email,?),
+             display_name=CASE WHEN display_name='' THEN ? ELSE display_name END, last_seen=? WHERE id=?`,
+          String(info.sub), emailVerified ? gEmail : null, info.name || user.display_name || '', now(), user.id);
+        user = q('SELECT * FROM users WHERE id=?', user.id);
         if (user.disabled) throw new Error('Ye account owner ne disable kar diya hai');
         const sessionToken = createSession(req, res, user.id);
         // App se aaya login browser me hua tha; token deep-link se app ko wapas do
@@ -818,4 +843,4 @@ const server = http.createServer(async (req, res) => {
     if (!res.headersSent) err(res, 500, e.message || 'Server error');
   }
 });
-server.listen(PORT, HOST, () => console.log(`👑 KING Chat v1.1.5 running: http://localhost:${PORT}  (Google Sign-In: ${googleConfigured() ? 'configured ✅' : 'setup screen se keys daalo — Continue with Google dabao'})`));
+server.listen(PORT, HOST, () => console.log(`👑 KING Chat v1.1.7 running: http://localhost:${PORT}  (Google Sign-In: ${googleConfigured() ? 'configured ✅' : 'setup screen se keys daalo — Continue with Google dabao'})`));
