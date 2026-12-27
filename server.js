@@ -1,5 +1,5 @@
 'use strict';
-/* KING Chat v1.1.3 — zero-dependency Node server (built-ins only) */
+/* KING Chat v1.1.5 — zero-dependency Node server (built-ins only) */
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS users(
   notif_enabled INTEGER NOT NULL DEFAULT 1,
   accent TEXT NOT NULL DEFAULT 'lime',
   theme TEXT NOT NULL DEFAULT 'dark',
+  role TEXT NOT NULL DEFAULT 'user', disabled INTEGER NOT NULL DEFAULT 0,
   last_seen INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS friend_requests(id INTEGER PRIMARY KEY AUTOINCREMENT, from_id INTEGER NOT NULL, to_id INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL);
@@ -80,10 +81,24 @@ CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id,id);
 `);
 // purane database ke liye theme column migration
 try { db.exec("ALTER TABLE users ADD COLUMN theme TEXT NOT NULL DEFAULT 'dark'"); } catch (_) { /* column already hai */ }
+try { db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'"); } catch (_) {}
+try { db.exec("ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0"); } catch (_) {}
 const now = () => Date.now();
 const q = (sql, ...p) => db.prepare(sql).get(...p);
 const qa = (sql, ...p) => db.prepare(sql).all(...p);
 const run = (sql, ...p) => db.prepare(sql).run(...p);
+// ---------- Owner/Admin ----------
+const OWNER_USERNAME = String(process.env.OWNER_USERNAME || '').trim().toLowerCase();
+const isAdminUser = (u) => !!u && (u.role === 'owner' || u.role === 'admin' || (OWNER_USERNAME && String(u.username || '').toLowerCase() === OWNER_USERNAME));
+function ensureOwner() {
+  try {
+    if (OWNER_USERNAME) run("UPDATE users SET role='owner' WHERE lower(username)=?", OWNER_USERNAME);
+    const has = q("SELECT 1 x FROM users WHERE role='owner'");
+    if (!has) { const first = q('SELECT id FROM users ORDER BY id ASC LIMIT 1'); if (first) run("UPDATE users SET role='owner' WHERE id=?", first.id); }
+  } catch (_) {}
+}
+ensureOwner();
+const firstUserRole = () => (q('SELECT COUNT(*) c FROM users').c === 0 ? 'owner' : 'user');
 
 // ---------- Helpers ----------
 function hashPassword(pw) {
@@ -120,7 +135,8 @@ function authUser(req) {
   const s = q('SELECT * FROM sessions WHERE token_hash=? AND expires>?', sha(t), now());
   if (!s) return null;
   const u = q('SELECT * FROM users WHERE id=?', s.user_id);
-  if (u) run('UPDATE users SET last_seen=? WHERE id=?', now(), u.id);
+  if (!u || u.disabled) return null;
+  run('UPDATE users SET last_seen=? WHERE id=?', now(), u.id);
   return u || null;
 }
 function pubUser(u) {
@@ -132,7 +148,7 @@ function pubUser(u) {
     bio: u.bio, profileComplete: !!u.profile_complete,
     privacyMsg: u.privacy_msg, notifEnabled: !!u.notif_enabled, accent: u.accent, theme: u.theme || 'dark',
     online: now() - u.last_seen < 45000, lastSeen: u.last_seen, createdAt: u.created_at,
-    isGoogle: !!u.google_id,
+    isGoogle: !!u.google_id, role: u.role || 'user', isAdmin: isAdminUser(u), disabled: !!u.disabled,
   };
 }
 function notify(userId, type, title, body = '') {
@@ -257,7 +273,7 @@ async function handleApi(req, res, url) {
   const me = authUser(req);
   const needAuth = () => { if (!me) { err(res, 401, 'Login karo pehle'); return true; } return false; };
 
-  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'KING Chat', version: '1.1.3', googleConfigured: googleConfigured() });
+  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'KING Chat', version: '1.1.5', googleConfigured: googleConfigured() });
   if (p === '/api/config') return sendJson(res, 200, { googleConfigured: googleConfigured(), redirectUri: googleRedirectUri(req), maxUploadMB: 15 });
 
   // --- Google setup: King apni Client ID/Secret ek baar yahan paste karta hai ---
@@ -286,8 +302,9 @@ async function handleApi(req, res, url) {
     if (!USERNAME_RE.test(username)) return err(res, 400, 'Username 3-20 characters, sirf letters/numbers/_ allowed');
     if (password.length < 6) return err(res, 400, 'Password kam se kam 6 characters ka rakho');
     if (q('SELECT 1 x FROM users WHERE lower(username)=lower(?)', username)) return err(res, 409, 'Ye username already taken hai');
-    const r = run(`INSERT INTO users(username,display_name,password_hash,profile_complete,last_seen,created_at) VALUES(?,?,?,?,?,?)`,
-      username, displayName, hashPassword(password), 0, now(), now());
+    const role = (OWNER_USERNAME && username.toLowerCase() === OWNER_USERNAME) ? 'owner' : firstUserRole();
+    const r = run(`INSERT INTO users(username,display_name,password_hash,profile_complete,role,last_seen,created_at) VALUES(?,?,?,?,?,?,?)`,
+      username, displayName, hashPassword(password), 0, role, now(), now());
     createSession(res, Number(r.lastInsertRowid));
     return sendJson(res, 201, { user: pubUser(q('SELECT * FROM users WHERE id=?', Number(r.lastInsertRowid))) });
   }
@@ -295,6 +312,8 @@ async function handleApi(req, res, url) {
     const username = String(body.username || '').trim();
     const u = q('SELECT * FROM users WHERE lower(username)=lower(?)', username);
     if (!u || !verifyPassword(String(body.password || ''), u.password_hash)) return err(res, 401, 'Username ya password galat hai');
+    if (u.disabled) return err(res, 403, 'Ye account owner ne disable kar diya hai');
+    if (OWNER_USERNAME && String(u.username).toLowerCase() === OWNER_USERNAME && u.role !== 'owner') { run("UPDATE users SET role='owner' WHERE id=?", u.id); u.role = 'owner'; }
     run('UPDATE users SET last_seen=? WHERE id=?', now(), u.id);
     createSession(res, u.id);
     return sendJson(res, 200, { user: pubUser(u) });
@@ -306,6 +325,57 @@ async function handleApi(req, res, url) {
     if (!USERNAME_RE.test(username)) return sendJson(res, 200, { available: false, reason: '3-20 chars, letters/numbers/_' });
     const taken = q('SELECT id FROM users WHERE lower(username)=lower(?)', username);
     return sendJson(res, 200, { available: !taken || (me && taken.id === me.id) });
+  }
+
+  // --- Owner/Admin panel ---
+  if (p.startsWith('/api/admin/')) {
+    if (needAuth()) return;
+    if (!isAdminUser(me)) return err(res, 403, 'Sirf owner/admin ke liye hai');
+    const dayStart = new Date(); dayStart.setHours(0,0,0,0);
+    if (p === '/api/admin/stats') {
+      const c = (sql, ...a) => q(sql, ...a).c;
+      return sendJson(res, 200, {
+        totalUsers: c('SELECT COUNT(*) c FROM users'),
+        joinedToday: c('SELECT COUNT(*) c FROM users WHERE created_at>=?', dayStart.getTime()),
+        joined7d: c('SELECT COUNT(*) c FROM users WHERE created_at>=?', now() - 7*864e5),
+        onlineNow: c('SELECT COUNT(*) c FROM users WHERE last_seen>? AND disabled=0', now() - 45000),
+        totalGroups: c("SELECT COUNT(*) c FROM conversations WHERE type='group'"),
+        totalMessages: c('SELECT COUNT(*) c FROM messages WHERE deleted=0'),
+        recentJoins: qa('SELECT * FROM users ORDER BY created_at DESC LIMIT 10').map(pubUser),
+      });
+    }
+    if (p === '/api/admin/users') {
+      return sendJson(res, 200, { users: qa('SELECT * FROM users ORDER BY created_at DESC').map(pubUser) });
+    }
+    const m = p.match(/^\/api\/admin\/users\/(\d+)\/(role|disable|delete)$/);
+    if (m && method === 'POST') {
+      const target = q('SELECT * FROM users WHERE id=?', +m[1]);
+      if (!target) return err(res, 404, 'User nahi mila');
+      if (target.id === me.id) return err(res, 400, 'Apne aap par ye action nahi kar sakte');
+      if (target.role === 'owner') return err(res, 403, 'Owner ko change nahi kar sakte');
+      if (m[2] === 'role') {
+        const role = body.role === 'admin' ? 'admin' : 'user';
+        run('UPDATE users SET role=? WHERE id=?', role, target.id);
+        return sendJson(res, 200, { ok: true, user: pubUser(q('SELECT * FROM users WHERE id=?', target.id)) });
+      }
+      if (m[2] === 'disable') {
+        const dis = body.disabled ? 1 : 0;
+        run('UPDATE users SET disabled=? WHERE id=?', dis, target.id);
+        if (dis) run('DELETE FROM sessions WHERE user_id=?', target.id);
+        return sendJson(res, 200, { ok: true, user: pubUser(q('SELECT * FROM users WHERE id=?', target.id)) });
+      }
+      // delete user + related rows
+      for (const sql of [
+        'DELETE FROM sessions WHERE user_id=?','DELETE FROM members WHERE user_id=?',
+        'DELETE FROM friend_requests WHERE from_id=? OR to_id=?','DELETE FROM friendships WHERE a=? OR b=?',
+        'DELETE FROM blocks WHERE blocker=? OR blocked=?','DELETE FROM notifications WHERE user_id=?',
+        'DELETE FROM typing WHERE user_id=?','DELETE FROM poll_votes WHERE user_id=?']) {
+        try { sql.includes('OR') ? run(sql, target.id, target.id) : run(sql, target.id); } catch (_) {}
+      }
+      run('DELETE FROM users WHERE id=?', target.id);
+      return sendJson(res, 200, { ok: true });
+    }
+    return err(res, 404, 'Admin endpoint nahi mila');
   }
 
   // --- Profile ---
@@ -703,12 +773,13 @@ function handleGoogle(req, res, url) {
           let username = base.length >= 3 ? base : base + '_king';
           let n = 1;
           while (q('SELECT 1 x FROM users WHERE lower(username)=lower(?)', username)) username = base.slice(0, 14) + '_' + (++n);
-          const r = run(`INSERT INTO users(username,display_name,email,google_id,profile_complete,last_seen,created_at) VALUES(?,?,?,?,0,?,?)`,
-            username, info.name || username, info.email || null, info.sub, now(), now());
+          const r = run(`INSERT INTO users(username,display_name,email,google_id,profile_complete,role,last_seen,created_at) VALUES(?,?,?,?,0,?,?,?)`,
+            username, info.name || username, info.email || null, info.sub, firstUserRole(), now(), now());
           user = q('SELECT * FROM users WHERE id=?', Number(r.lastInsertRowid));
         } else if (!user.google_id) {
           run('UPDATE users SET google_id=? WHERE id=?', info.sub, user.id);
         }
+        if (user.disabled) throw new Error('Ye account owner ne disable kar diya hai');
         createSession(res, user.id);
         res.writeHead(302, { Location: '/' });
         res.end();
@@ -738,4 +809,4 @@ const server = http.createServer(async (req, res) => {
     if (!res.headersSent) err(res, 500, e.message || 'Server error');
   }
 });
-server.listen(PORT, HOST, () => console.log(`👑 KING Chat v1.1.3 running: http://localhost:${PORT}  (Google Sign-In: ${googleConfigured() ? 'configured ✅' : 'setup screen se keys daalo — Continue with Google dabao'})`));
+server.listen(PORT, HOST, () => console.log(`👑 KING Chat v1.1.5 running: http://localhost:${PORT}  (Google Sign-In: ${googleConfigured() ? 'configured ✅' : 'setup screen se keys daalo — Continue with Google dabao'})`));
