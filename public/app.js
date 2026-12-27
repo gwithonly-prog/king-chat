@@ -76,7 +76,21 @@ function showAuth(mode = 'login') {
   </div>`);
 }
 window.showAuth = showAuth;
-window.googleLogin = () => { if (googleConfigured) location.href = '/auth/google' + (window.KingChat ? '?app=1' : ''); else showGoogleSetup(); };
+window.googleLogin = () => {
+  // App ke andar: native Google Sign-In (account picker app me hi, browser nahi)
+  if (window.KingChat && KingChat.googleSignIn) { toast('Google account choose karo 👑'); KingChat.googleSignIn(); return; }
+  if (googleConfigured) location.href = '/auth/google';
+  else showGoogleSetup();
+};
+// Android native sign-in ka result yahan aata hai
+window.onNativeGoogleToken = async (idToken) => {
+  try {
+    const d = await post('/api/auth/google/native', { idToken });
+    me = d.user; saveSessionToken(d.sessionToken); afterLogin();
+    toast('Google se login ho gaya 🎉');
+  } catch (e) { toast(e.message || 'Google login fail ho gaya'); }
+};
+window.onNativeGoogleError = (msg) => { toast(msg || 'Google login cancel ho gaya'); };
 
 // ---------- Google setup screen (pehli baar, King khud keys paste karta hai) ----------
 async function showGoogleSetup() {
@@ -117,7 +131,7 @@ window.saveGoogleSetup = async () => {
     });
     googleConfigured = true;
     toast('Google login set ho gaya 🎉');
-    location.href = '/auth/google';
+    window.googleLogin();
   } catch (e) { toast(e.message); }
 };
 window.doLogin = async () => {
@@ -797,7 +811,7 @@ window.helpSheet = () => sheet(`<h2 class="sec" style="margin-top:0">❓ Help</h
   • Google login set karna hai to log out karke "Continue with Google" dabao — setup screen khulegi.<br>
   • Dost ko add karne ke liye uska exact username chahiye.</p>`);
 window.aboutSheet = () => sheet(`<div class="center"><img src="/assets/logo.jpg" style="width:90px;height:90px;border-radius:24px;object-fit:cover">
-  <h2 class="sec">KING Chat v1.1.7 👑</h2><p class="muted">Connect • Chat • Share<br>Doston ke liye premium chat app.</p></div>`);
+  <h2 class="sec">KING Chat v1.2.0 👑</h2><p class="muted">Connect • Chat • Share<br>Doston ke liye premium chat app.</p></div>`);
 window.doLogout = async () => { await post('/api/auth/logout'); try { if (window.KingChat && KingChat.clearSession) KingChat.clearSession(); } catch (_) {} me = null; stopPolling(); showAuth(); toast('Log out ho gaya 👋'); };
 window.deleteAccount = () => sheet(`<h2 class="sec" style="margin-top:0;color:var(--red)">Delete Account?</h2>
   <p class="muted">Ye wapas nahi aayega. Pakka delete karna hai?</p>
