@@ -31,3 +31,7 @@ services:
       # Yehi URI Google Cloud Console me Authorized redirect URIs me bhi add karni hai.
       - key: GOOGLE_REDIRECT_URI
         sync: false
+      # Owner Panel lockdown: King ke Google email par set karo (dashboard me).
+      # Sirf wahi verified Google account Owner Panel khol payega.
+      - key: OWNER_EMAIL
+        sync: false

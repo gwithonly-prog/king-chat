@@ -1,5 +1,5 @@
 'use strict';
-/* KING Chat v1.2.0 — Node server; DATABASE_URL par permanent Postgres (Neon), warna local SQLite */
+/* KING Chat v1.2.1 — Node server; DATABASE_URL par permanent Postgres (Neon), warna local SQLite */
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS users(
   notif_enabled INTEGER NOT NULL DEFAULT 1,
   accent TEXT NOT NULL DEFAULT 'lime',
   theme TEXT NOT NULL DEFAULT 'dark',
+  language TEXT NOT NULL DEFAULT 'en',
   role TEXT NOT NULL DEFAULT 'user', disabled INTEGER NOT NULL DEFAULT 0,
   last_seen INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires INTEGER NOT NULL);
@@ -98,6 +99,7 @@ CREATE TABLE IF NOT EXISTS users(
   notif_enabled INTEGER NOT NULL DEFAULT 1,
   accent TEXT NOT NULL DEFAULT 'lime',
   theme TEXT NOT NULL DEFAULT 'dark',
+  language TEXT NOT NULL DEFAULT 'en',
   role TEXT NOT NULL DEFAULT 'user', disabled INTEGER NOT NULL DEFAULT 0,
   last_seen BIGINT NOT NULL DEFAULT 0, created_at BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires BIGINT NOT NULL);
@@ -141,16 +143,39 @@ const now = () => Date.now();
 const checkpointDb = () => { if (!USE_PG && db) { try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch (_) {} } };
 process.on('SIGTERM', () => { checkpointDb(); process.exit(0); });
 // ---------- Owner/Admin ----------
+// OWNER_EMAIL set ho to Owner Panel sirf usi verified Google account ke liye
+// locked hai: wahi owner, baaki sab (DB role kuch bhi ho) admin API se blocked.
+// OWNER_EMAIL na ho to purana behaviour (pehla user owner / OWNER_USERNAME).
 const OWNER_USERNAME = String(process.env.OWNER_USERNAME || '').trim().toLowerCase();
-const isAdminUser = (u) => !!u && (u.role === 'owner' || u.role === 'admin' || (OWNER_USERNAME && String(u.username || '').toLowerCase() === OWNER_USERNAME));
+const OWNER_EMAIL = String(process.env.OWNER_EMAIL || '').trim().toLowerCase();
+const ownerLocked = () => !!OWNER_EMAIL;
+// Sirf Google-linked account hi owner ban sakta hai — email Google se verified
+// hona chahiye, password register me likha email kaafi nahi hai.
+const isOwnerEmailUser = (u) => !!u && !!OWNER_EMAIL && !!u.google_id &&
+  String(u.email || '').trim().toLowerCase() === OWNER_EMAIL;
+const isAdminUser = (u) => {
+  if (!u) return false;
+  if (OWNER_EMAIL) return isOwnerEmailUser(u);
+  return u.role === 'owner' || u.role === 'admin' ||
+    (OWNER_USERNAME && String(u.username || '').toLowerCase() === OWNER_USERNAME);
+};
+// Locked mode me DB role bhi saaf rakho: owner-email wala 'owner', baaki 'user'.
+async function syncOwnerRoles() {
+  if (!OWNER_EMAIL) return;
+  await run(`UPDATE users SET role='user' WHERE role IN ('owner','admin')
+    AND NOT (google_id IS NOT NULL AND lower(email)=?)`, OWNER_EMAIL);
+  await run("UPDATE users SET role='owner' WHERE google_id IS NOT NULL AND lower(email)=?", OWNER_EMAIL);
+}
 async function ensureOwner() {
   try {
+    if (OWNER_EMAIL) { await syncOwnerRoles(); return; } // pehla-user-owner band
     if (OWNER_USERNAME) await run("UPDATE users SET role='owner' WHERE lower(username)=?", OWNER_USERNAME);
     const has = await q("SELECT 1 x FROM users WHERE role='owner'");
     if (!has) { const first = await q('SELECT id FROM users ORDER BY id ASC LIMIT 1'); if (first) await run("UPDATE users SET role='owner' WHERE id=?", first.id); }
   } catch (_) {}
 }
-const firstUserRole = async () => ((await q('SELECT COUNT(*) c FROM users')).c === 0 ? 'owner' : 'user');
+const firstUserRole = async () =>
+  (!OWNER_EMAIL && (await q('SELECT COUNT(*) c FROM users')).c === 0) ? 'owner' : 'user';
 async function initDb() {
   if (USE_PG) {
     const { Pool, types } = require('pg');
@@ -160,12 +185,14 @@ async function initDb() {
     try { const u = new URL(url); u.searchParams.delete('sslmode'); u.searchParams.delete('channel_binding'); url = u.toString(); } catch (_) {}
     pgPool = new Pool({ connectionString: url, ssl: local ? false : { rejectUnauthorized: false }, max: 5 });
     await pgPool.query(SCHEMA_PG);
+    try { await pgPool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS language TEXT NOT NULL DEFAULT 'en'"); } catch (_) {}
     console.log('[db] Postgres permanent database connected ✅');
   } else {
     db = new DatabaseSync(path.join(DATA_DIR, 'kingchat.db'));
     db.exec(SCHEMA_SQLITE);
     // purane database ke liye column migrations
     try { db.exec("ALTER TABLE users ADD COLUMN theme TEXT NOT NULL DEFAULT 'dark'"); } catch (_) {}
+    try { db.exec("ALTER TABLE users ADD COLUMN language TEXT NOT NULL DEFAULT 'en'"); } catch (_) {}
     try { db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'"); } catch (_) {}
     try { db.exec("ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0"); } catch (_) {}
     setInterval(checkpointDb, 60000).unref();
@@ -226,9 +253,11 @@ function pubUser(u) {
     avatarEmoji: u.avatar_emoji, avatarColor: u.avatar_color,
     avatarUrl: u.avatar_file ? `/api/avatar/${u.id}` : null,
     bio: u.bio, profileComplete: !!u.profile_complete,
-    privacyMsg: u.privacy_msg, notifEnabled: !!u.notif_enabled, accent: u.accent, theme: u.theme || 'dark',
+    privacyMsg: u.privacy_msg, notifEnabled: !!u.notif_enabled, accent: u.accent, theme: u.theme || 'dark', language: u.language || 'en',
     online: now() - u.last_seen < 45000, lastSeen: u.last_seen, createdAt: u.created_at,
-    isGoogle: !!u.google_id, role: u.role || 'user', isAdmin: isAdminUser(u), disabled: !!u.disabled,
+    isGoogle: !!u.google_id,
+    role: OWNER_EMAIL ? (isOwnerEmailUser(u) ? 'owner' : 'user') : (u.role || 'user'),
+    isAdmin: isAdminUser(u), ownerLocked: ownerLocked(), disabled: !!u.disabled,
   };
 }
 async function notify(userId, type, title, body = '') {
@@ -353,8 +382,8 @@ async function handleApi(req, res, url) {
   const me = await authUser(req);
   const needAuth = () => { if (!me) { err(res, 401, 'Login karo pehle'); return true; } return false; };
 
-  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'KING Chat', version: '1.2.0', googleConfigured: googleConfigured(), database: USE_PG ? 'postgres' : 'sqlite' });
-  if (p === '/api/config') return sendJson(res, 200, { googleConfigured: googleConfigured(), redirectUri: googleRedirectUri(req), maxUploadMB: 15 });
+  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'KING Chat', version: '1.2.2', googleConfigured: googleConfigured(), database: USE_PG ? 'postgres' : 'sqlite', ownerLocked: ownerLocked() });
+  if (p === '/api/config') return sendJson(res, 200, { googleConfigured: googleConfigured(), redirectUri: googleRedirectUri(req), maxUploadMB: 15, ownerLocked: ownerLocked() });
 
   // --- Google setup: King apni Client ID/Secret ek baar yahan paste karta hai ---
   if (p === '/api/setup/google' && method === 'POST') {
@@ -385,7 +414,7 @@ async function handleApi(req, res, url) {
     if (!USERNAME_RE.test(username)) return err(res, 400, 'Username 3-20 characters, sirf letters/numbers/_ allowed');
     if (password.length < 6) return err(res, 400, 'Password kam se kam 6 characters ka rakho');
     if (await q('SELECT 1 x FROM users WHERE lower(username)=lower(?)', username)) return err(res, 409, 'Ye username already taken hai');
-    const role = (OWNER_USERNAME && username.toLowerCase() === OWNER_USERNAME) ? 'owner' : await firstUserRole();
+    const role = OWNER_EMAIL ? 'user' : ((OWNER_USERNAME && username.toLowerCase() === OWNER_USERNAME) ? 'owner' : await firstUserRole());
     const r = await run(`INSERT INTO users(username,display_name,email,password_hash,profile_complete,role,last_seen,created_at) VALUES(?,?,?,?,?,?,?,?)`,
       username, displayName, email, hashPassword(password), 0, role, now(), now());
     const sessionToken = await createSession(req, res, Number(r.lastInsertRowid));
@@ -396,7 +425,7 @@ async function handleApi(req, res, url) {
     const u = await q('SELECT * FROM users WHERE lower(username)=lower(?)', username);
     if (!u || !verifyPassword(String(body.password || ''), u.password_hash)) return err(res, 401, 'Username ya password galat hai');
     if (u.disabled) return err(res, 403, 'Ye account owner ne disable kar diya hai');
-    if (OWNER_USERNAME && String(u.username).toLowerCase() === OWNER_USERNAME && u.role !== 'owner') { await run("UPDATE users SET role='owner' WHERE id=?", u.id); u.role = 'owner'; }
+    if (!OWNER_EMAIL && OWNER_USERNAME && String(u.username).toLowerCase() === OWNER_USERNAME && u.role !== 'owner') { await run("UPDATE users SET role='owner' WHERE id=?", u.id); u.role = 'owner'; }
     await run('UPDATE users SET last_seen=? WHERE id=?', now(), u.id);
     const sessionToken = await createSession(req, res, u.id);
     return sendJson(res, 200, { sessionToken, user: pubUser(u) });
@@ -436,7 +465,7 @@ async function handleApi(req, res, url) {
   // --- Owner/Admin panel ---
   if (p.startsWith('/api/admin/')) {
     if (needAuth()) return;
-    if (!isAdminUser(me)) return err(res, 403, 'Sirf owner/admin ke liye hai');
+    if (!isAdminUser(me)) return err(res, 403, OWNER_EMAIL ? 'Access denied. The Owner Panel is restricted to the owner account.' : 'Sirf owner/admin ke liye hai');
     const dayStart = new Date(); dayStart.setHours(0,0,0,0);
     if (p === '/api/admin/stats') {
       const c = async (sql, ...a) => (await q(sql, ...a)).c;
@@ -458,8 +487,9 @@ async function handleApi(req, res, url) {
       const target = await q('SELECT * FROM users WHERE id=?', +m[1]);
       if (!target) return err(res, 404, 'User nahi mila');
       if (target.id === me.id) return err(res, 400, 'Apne aap par ye action nahi kar sakte');
-      if (target.role === 'owner') return err(res, 403, 'Owner ko change nahi kar sakte');
+      if (target.role === 'owner' || isOwnerEmailUser(target)) return err(res, 403, 'Owner ko change nahi kar sakte');
       if (m[2] === 'role') {
+        if (OWNER_EMAIL) return err(res, 403, 'Owner Panel locked hai — koi aur admin nahi ban sakta');
         const role = body.role === 'admin' ? 'admin' : 'user';
         await run('UPDATE users SET role=? WHERE id=?', role, target.id);
         return sendJson(res, 200, { ok: true, user: pubUser(await q('SELECT * FROM users WHERE id=?', target.id)) });
@@ -510,9 +540,10 @@ async function handleApi(req, res, url) {
     if (needAuth()) return;
     if (body.privacyMsg && !['friends', 'everyone'].includes(body.privacyMsg)) return err(res, 400, 'Invalid privacy');
     if (body.theme && !['dark', 'light'].includes(body.theme)) return err(res, 400, 'Invalid theme');
-    await run('UPDATE users SET privacy_msg=COALESCE(?,privacy_msg), notif_enabled=COALESCE(?,notif_enabled), accent=COALESCE(?,accent), theme=COALESCE(?,theme) WHERE id=?',
+    if (body.language && !/^[a-z]{2,3}$/.test(body.language)) return err(res, 400, 'Invalid language');
+    await run('UPDATE users SET privacy_msg=COALESCE(?,privacy_msg), notif_enabled=COALESCE(?,notif_enabled), accent=COALESCE(?,accent), theme=COALESCE(?,theme), language=COALESCE(?,language) WHERE id=?',
       body.privacyMsg || null, body.notifEnabled === undefined ? null : (body.notifEnabled ? 1 : 0),
-      body.accent ? String(body.accent).slice(0, 16) : null, body.theme || null, me.id);
+      body.accent ? String(body.accent).slice(0, 16) : null, body.theme || null, body.language || null, me.id);
     return sendJson(res, 200, { user: pubUser(await q('SELECT * FROM users WHERE id=?', me.id)) });
   }
   if (p === '/api/account/delete' && method === 'POST') {
@@ -854,8 +885,9 @@ async function googleUserFromInfo(info) {
     let n = 1;
     while (await q('SELECT 1 x FROM users WHERE lower(username)=lower(?)', username)) username = base.slice(0, 14) + '_' + (++n);
     try {
+      const gRole = (OWNER_EMAIL && emailVerified && gEmail === OWNER_EMAIL) ? 'owner' : await firstUserRole();
       const r = await run(`INSERT INTO users(username,display_name,email,google_id,profile_complete,role,last_seen,created_at) VALUES(?,?,?,?,0,?,?,?)`,
-        username, info.name || username, emailVerified ? gEmail : null, String(info.sub), await firstUserRole(), now(), now());
+        username, info.name || username, emailVerified ? gEmail : null, String(info.sub), gRole, now(), now());
       user = await q('SELECT * FROM users WHERE id=?', Number(r.lastInsertRowid));
     } catch (e) {
       user = await q('SELECT * FROM users WHERE google_id=?', String(info.sub));
@@ -866,6 +898,15 @@ async function googleUserFromInfo(info) {
   await run(`UPDATE users SET google_id=COALESCE(google_id,?), email=COALESCE(email,?),
        display_name=CASE WHEN display_name='' THEN ? ELSE display_name END, last_seen=? WHERE id=?`,
     String(info.sub), emailVerified ? gEmail : null, info.name || user.display_name || '', now(), user.id);
+  if (OWNER_EMAIL) {
+    // Verified Google email owner se match kare to auto-owner; warna admin/owner role hatao
+    if (emailVerified && gEmail === OWNER_EMAIL) {
+      await run("UPDATE users SET role='owner', email=? WHERE id=?", gEmail, user.id);
+      await syncOwnerRoles();
+    } else if (user.role === 'owner' || user.role === 'admin') {
+      await run("UPDATE users SET role='user' WHERE id=?", user.id);
+    }
+  }
   user = await q('SELECT * FROM users WHERE id=?', user.id);
   if (user.disabled) throw new Error('Ye account owner ne disable kar diya hai');
   return user;
@@ -959,5 +1000,5 @@ const server = http.createServer(async (req, res) => {
       await new Promise((r) => setTimeout(r, 3000));
     }
   }
-  server.listen(PORT, HOST, () => console.log(`👑 KING Chat v1.2.0 running: http://localhost:${PORT}  (Google Sign-In: ${googleConfigured() ? 'configured ✅' : 'setup screen se keys daalo — Continue with Google dabao'})`));
+  server.listen(PORT, HOST, () => console.log(`👑 KING Chat v1.2.1 running: http://localhost:${PORT}  (Google Sign-In: ${googleConfigured() ? 'configured ✅' : 'setup screen se keys daalo — Continue with Google dabao'})`));
 })();
