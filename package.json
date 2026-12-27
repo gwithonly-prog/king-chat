@@ -1,6 +1,6 @@
 {
   "name": "king-chat",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "KING Chat \u2014 Connect, Chat, Share. Premium chat app for King and friends.",
   "main": "server.js",
   "scripts": {

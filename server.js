@@ -1,5 +1,5 @@
 'use strict';
-/* KING Chat v2.0.0 — Node server; DATABASE_URL par permanent Postgres (Neon), warna local SQLite */
+/* KING Chat v3.0.0 — Node server; DATABASE_URL par permanent Postgres (Neon), warna local SQLite */
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS users(
   avatar_file TEXT, avatar_data TEXT, avatar_mime TEXT, avatar_updated BIGINT NOT NULL DEFAULT 0, bio TEXT NOT NULL DEFAULT '',
   profile_complete INTEGER NOT NULL DEFAULT 0,
   privacy_msg TEXT NOT NULL DEFAULT 'friends',
+  avatar_privacy TEXT NOT NULL DEFAULT 'everyone',
+  presence TEXT NOT NULL DEFAULT 'online',
   notif_enabled INTEGER NOT NULL DEFAULT 1,
   accent TEXT NOT NULL DEFAULT 'lime',
   theme TEXT NOT NULL DEFAULT 'dark',
@@ -103,6 +105,8 @@ CREATE TABLE IF NOT EXISTS users(
   avatar_file TEXT, avatar_data TEXT, avatar_mime TEXT, avatar_updated BIGINT NOT NULL DEFAULT 0, bio TEXT NOT NULL DEFAULT '',
   profile_complete INTEGER NOT NULL DEFAULT 0,
   privacy_msg TEXT NOT NULL DEFAULT 'friends',
+  avatar_privacy TEXT NOT NULL DEFAULT 'everyone',
+  presence TEXT NOT NULL DEFAULT 'online',
   notif_enabled INTEGER NOT NULL DEFAULT 1,
   accent TEXT NOT NULL DEFAULT 'lime',
   theme TEXT NOT NULL DEFAULT 'dark',
@@ -168,8 +172,8 @@ const isOwnerEmailUser = (u) => !!u && !!OWNER_EMAIL && !!u.google_id &&
 const isAdminUser = (u) => {
   if (!u) return false;
   if (OWNER_EMAIL) return isOwnerEmailUser(u);
-  return u.role === 'owner' || u.role === 'admin' ||
-    (OWNER_USERNAME && String(u.username || '').toLowerCase() === OWNER_USERNAME);
+  return !!(u.role === 'owner' || u.role === 'admin' ||
+    (OWNER_USERNAME && String(u.username || '').toLowerCase() === OWNER_USERNAME));
 };
 // Locked mode me DB role bhi saaf rakho: owner-email wala 'owner', baaki 'user'.
 async function syncOwnerRoles() {
@@ -198,8 +202,11 @@ async function initDb() {
     pgPool = new Pool({ connectionString: url, ssl: local ? false : { rejectUnauthorized: false }, max: 5 });
     await pgPool.query(SCHEMA_PG);
     try { await pgPool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS language TEXT NOT NULL DEFAULT 'en'"); } catch (_) {}
-    for (const col of ["avatar_data TEXT", "avatar_mime TEXT", "avatar_updated BIGINT NOT NULL DEFAULT 0"])
+    for (const col of ["avatar_data TEXT", "avatar_mime TEXT", "avatar_updated BIGINT NOT NULL DEFAULT 0",
+      "avatar_privacy TEXT NOT NULL DEFAULT 'everyone'", "presence TEXT NOT NULL DEFAULT 'online'"])
       try { await pgPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ${col}`); } catch (_) {}
+    try { await pgPool.query("UPDATE users SET avatar_privacy='everyone' WHERE avatar_privacy IS NULL OR avatar_privacy NOT IN ('everyone','friends','nobody')"); } catch (_) {}
+    try { await pgPool.query("UPDATE users SET presence='online' WHERE presence IS NULL OR presence NOT IN ('online','busy','away','dnd')"); } catch (_) {}
     console.log('[db] Postgres permanent database connected ✅');
   } else {
     db = new DatabaseSync(path.join(DATA_DIR, 'kingchat.db'));
@@ -209,8 +216,11 @@ async function initDb() {
     try { db.exec("ALTER TABLE users ADD COLUMN language TEXT NOT NULL DEFAULT 'en'"); } catch (_) {}
     try { db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'"); } catch (_) {}
     try { db.exec("ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0"); } catch (_) {}
-    for (const col of ["avatar_data TEXT", "avatar_mime TEXT", "avatar_updated INTEGER NOT NULL DEFAULT 0"])
+    for (const col of ["avatar_data TEXT", "avatar_mime TEXT", "avatar_updated INTEGER NOT NULL DEFAULT 0",
+      "avatar_privacy TEXT NOT NULL DEFAULT 'everyone'", "presence TEXT NOT NULL DEFAULT 'online'"])
       try { db.exec(`ALTER TABLE users ADD COLUMN ${col}`); } catch (_) {}
+    try { db.exec("UPDATE users SET avatar_privacy='everyone' WHERE avatar_privacy IS NULL OR avatar_privacy NOT IN ('everyone','friends','nobody')"); } catch (_) {}
+    try { db.exec("UPDATE users SET presence='online' WHERE presence IS NULL OR presence NOT IN ('online','busy','away','dnd')"); } catch (_) {}
     setInterval(checkpointDb, 60000).unref();
     console.log('[db] Local SQLite database (DATABASE_URL set karne par permanent Postgres chalega)');
   }
@@ -262,19 +272,58 @@ async function authUser(req) {
   await run('UPDATE users SET last_seen=? WHERE id=?', now(), u.id);
   return u || null;
 }
-function pubUser(u) {
+// Avatar privacy + presence (V3)
+const AVATAR_PRIVACY_VALUES = ['everyone', 'friends', 'nobody'];
+const PRESENCE_VALUES = ['online', 'busy', 'away', 'dnd'];
+const avatarPrivacyOf = (u) => AVATAR_PRIVACY_VALUES.includes(u && u.avatar_privacy) ? u.avatar_privacy : 'everyone';
+const presenceOf = (u) => PRESENCE_VALUES.includes(u && u.presence) ? u.presence : 'online';
+// Viewer target ka avatar dekh sakta hai? self hamesha; everyone = koi bhi
+// logged-in; friends = sirf accepted friends; nobody = sirf self.
+// Blocked (either direction) = kabhi nahi (self chhod kar).
+// areFriends/isBlockedEither neeche defined hain, par ye sirf runtime par
+// call hota hai (module load ke baad), isliye const order safe hai.
+async function canViewAvatar(viewerId, target) {
+  if (!target || viewerId == null) return false;
+  const vid = Number(viewerId);
+  if (!vid) return false;
+  if (vid === Number(target.id)) return true;
+  if (await isBlockedEither(vid, target.id)) return false;
+  const privacy = avatarPrivacyOf(target);
+  if (privacy === 'everyone') return true;
+  if (privacy === 'nobody') return false;
+  return await areFriends(vid, target.id); // friends
+}
+// pubUser(u, viewerId, avatarAllowed):
+// - viewerId = dekhne wale ka id (self ho to avatarPrivacy bhi milta hai).
+// - avatarAllowed explicit ho to wahi final hai (pubUserFor DB check karke
+//   deta hai: friendship + block). Na diya ho to sync-safe default: self ya
+//   'everyone' par hi avatarUrl, friends/nobody par null (leak nahi hoga).
+// - Purana pubUser(u) call bhi chalta hai, bas avatarUrl conservative rahega.
+// Dhyaan: rows.map(pubUser) mat karo — map index ko viewerId bana dega.
+function pubUser(u, viewerId, avatarAllowed) {
   if (!u) return null;
-  return {
+  const isSelf = viewerId != null && Number(viewerId) === Number(u.id);
+  const canSeeAvatar = avatarAllowed !== undefined ? !!avatarAllowed
+    : (isSelf || (viewerId != null && avatarPrivacyOf(u) === 'everyone'));
+  const out = {
     id: u.id, username: u.username, displayName: u.display_name, email: u.email || null,
     avatarEmoji: u.avatar_emoji, avatarColor: u.avatar_color,
-    avatarUrl: (u.avatar_data || u.avatar_file) ? `/api/users/${u.id}/avatar?v=${u.avatar_updated || 0}` : null,
+    avatarUrl: (canSeeAvatar && (u.avatar_data || u.avatar_file)) ? `/api/users/${u.id}/avatar?v=${u.avatar_updated || 0}` : null,
     bio: u.bio, profileComplete: !!u.profile_complete,
     privacyMsg: u.privacy_msg, notifEnabled: !!u.notif_enabled, accent: u.accent, theme: u.theme || 'dark', language: u.language || 'en',
-    online: now() - u.last_seen < 45000, lastSeen: u.last_seen, createdAt: u.created_at,
+    presence: presenceOf(u),
+    online: now() - u.last_seen < 45000, lastSeen: u.last_seen, lastActive: u.last_seen, createdAt: u.created_at,
     isGoogle: !!u.google_id,
     role: OWNER_EMAIL ? (isOwnerEmailUser(u) ? 'owner' : 'user') : (u.role || 'user'),
-    isAdmin: isAdminUser(u), ownerLocked: ownerLocked(), disabled: !!u.disabled,
+    isAdmin: isAdminUser(u), verified: isAdminUser(u), ownerLocked: ownerLocked(), disabled: !!u.disabled,
   };
+  if (isSelf) out.avatarPrivacy = avatarPrivacyOf(u); // sirf khud ko dikhta hai
+  return out;
+}
+// Viewer-aware version: friendship/block DB se check karke avatarUrl decide.
+async function pubUserFor(u, viewerId) {
+  if (!u) return null;
+  return pubUser(u, viewerId, await canViewAvatar(viewerId, u));
 }
 async function notify(userId, type, title, body = '') {
   title = String(title).replace(/[\u{1F000}-\u{1FAFF}\u2600-\u27BF\uFE0F]/gu, '').replace(/\s+/g, ' ').trim();
@@ -361,7 +410,7 @@ async function convSummary(conv, meId) {
   let title = conv.name, emoji = conv.avatar_emoji, other = null;
   if (conv.type === 'direct') {
     const o = await q(`SELECT u.* FROM members m JOIN users u ON u.id=m.user_id WHERE m.conv_id=? AND m.user_id!=?`, conv.id, meId);
-    other = o ? pubUser(o) : null;
+    other = o ? await pubUserFor(o, meId) : null;
     title = other ? (other.displayName || other.username) : 'Chat';
     emoji = other ? other.avatarEmoji : '💬';
   }
@@ -401,7 +450,7 @@ async function messageOut(m, meId) {
   }
   return {
     id: m.id, convId: m.conv_id, senderId: m.sender_id,
-    sender: sender ? pubUser(sender) : null,
+    sender: sender ? await pubUserFor(sender, meId) : null,
     type: m.type, text: m.deleted ? '' : m.text, deleted: !!m.deleted,
     attachment, meta, reply, readers, createdAt: m.created_at,
   };
@@ -453,16 +502,25 @@ const fmtCallDuration = (ms) => {
   const mm = String(m).padStart(2, '0'), ss = String(sec).padStart(2, '0');
   return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 };
-async function callOut(call) {
+// viewerId = payload dekhne wala; usi ke hisaab se avatarUrl privacy +
+// dnd flag (viewer DND ho to frontend ringtone silence kar sakta hai,
+// call phir bhi deliver hoti hai, auto-decline nahi).
+async function callOut(call, viewerId) {
   if (!call) return null;
   const caller = await q('SELECT * FROM users WHERE id=?', call.caller_id);
   const rows = await qa(`SELECT cp.state AS p_state, cp.joined_at AS p_joined, u.*
     FROM call_participants cp JOIN users u ON u.id=cp.user_id WHERE cp.call_id=?
     ORDER BY CASE WHEN cp.user_id=? THEN 0 ELSE 1 END, cp.user_id`, call.id, call.caller_id);
+  const viewerRow = viewerId == null ? null : rows.find((r) => Number(r.id) === Number(viewerId));
+  const viewerPresence = viewerRow ? presenceOf(viewerRow) : null;
   return {
     id: call.id, type: call.type, state: call.state, convId: call.conv_id || null,
-    callerId: call.caller_id, caller: caller ? pubUser(caller) : null,
-    participants: rows.map((r) => ({ user: pubUser(r), state: r.p_state, joinedAt: r.p_joined || null })),
+    callerId: call.caller_id, caller: caller ? await pubUserFor(caller, viewerId) : null,
+    participants: await Promise.all(rows.map(async (r) => ({
+      user: await pubUserFor(r, viewerId), state: r.p_state, joinedAt: r.p_joined || null,
+      presence: presenceOf(r), dnd: presenceOf(r) === 'dnd',
+    }))),
+    viewerPresence, dnd: viewerPresence === 'dnd',
     createdAt: call.created_at, updatedAt: call.updated_at,
     connectedAt: call.connected_at || null, endedAt: call.ended_at || null,
   };
@@ -526,7 +584,7 @@ async function handleApi(req, res, url) {
   const me = await authUser(req);
   const needAuth = () => { if (!me) { err(res, 401, 'Login karo pehle'); return true; } return false; };
 
-  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'KING Chat', version: '2.0.0', googleConfigured: googleConfigured(), database: USE_PG ? 'postgres' : 'sqlite', ownerLocked: ownerLocked(), smtpConfigured: smtpConfigured() });
+  if (p === '/api/health') return sendJson(res, 200, { ok: true, app: 'KING Chat', version: '3.0.0', googleConfigured: googleConfigured(), database: USE_PG ? 'postgres' : 'sqlite', ownerLocked: ownerLocked(), smtpConfigured: smtpConfigured() });
   if (p === '/api/config') return sendJson(res, 200, { googleConfigured: googleConfigured(), redirectUri: googleRedirectUri(req), maxUploadMB: 15, ownerLocked: ownerLocked(), smtpConfigured: smtpConfigured() });
 
   // --- Google setup: King apni Client ID/Secret ek baar yahan paste karta hai ---
@@ -562,7 +620,7 @@ async function handleApi(req, res, url) {
     const r = await run(`INSERT INTO users(username,display_name,email,password_hash,profile_complete,role,last_seen,created_at) VALUES(?,?,?,?,?,?,?,?)`,
       username, displayName, email, hashPassword(password), 0, role, now(), now());
     const sessionToken = await createSession(req, res, Number(r.lastInsertRowid));
-    return sendJson(res, 201, { sessionToken, user: pubUser(await q('SELECT * FROM users WHERE id=?', Number(r.lastInsertRowid))) });
+    return sendJson(res, 201, { sessionToken, user: pubUser(await q('SELECT * FROM users WHERE id=?', Number(r.lastInsertRowid)), Number(r.lastInsertRowid)) });
   }
   if (p === '/api/auth/login' && method === 'POST') {
     const username = String(body.username || '').trim();
@@ -572,10 +630,10 @@ async function handleApi(req, res, url) {
     if (!OWNER_EMAIL && OWNER_USERNAME && String(u.username).toLowerCase() === OWNER_USERNAME && u.role !== 'owner') { await run("UPDATE users SET role='owner' WHERE id=?", u.id); u.role = 'owner'; }
     await run('UPDATE users SET last_seen=? WHERE id=?', now(), u.id);
     const sessionToken = await createSession(req, res, u.id);
-    return sendJson(res, 200, { sessionToken, user: pubUser(u) });
+    return sendJson(res, 200, { sessionToken, user: pubUser(u, u.id) });
   }
   if (p === '/api/auth/logout' && method === 'POST') { await clearSession(req, res); return sendJson(res, 200, { ok: true }); }
-  if (p === '/api/auth/me') { if (needAuth()) return; return sendJson(res, 200, { user: pubUser(me), sessionToken: cookie(req, 'kc_session') }); }
+  if (p === '/api/auth/me') { if (needAuth()) return; return sendJson(res, 200, { user: pubUser(me, me.id), sessionToken: cookie(req, 'kc_session') }); }
   if (p === '/api/auth/username-available') {
     const username = String(url.searchParams.get('username') || '').trim();
     if (!USERNAME_RE.test(username)) return sendJson(res, 200, { available: false, reason: '3-20 chars, letters/numbers/_' });
@@ -660,7 +718,7 @@ async function handleApi(req, res, url) {
     try {
       const user = await googleUserFromInfo(info);
       const sessionToken = await createSession(req, res, user.id);
-      return sendJson(res, 200, { sessionToken, user: pubUser(user) });
+      return sendJson(res, 200, { sessionToken, user: pubUser(user, user.id) });
     } catch (e) { return err(res, 403, e.message); }
   }
 
@@ -679,11 +737,11 @@ async function handleApi(req, res, url) {
         onlineNow: await c('SELECT COUNT(*) c FROM users WHERE last_seen>? AND disabled=0', now() - 45000),
         totalGroups: await c("SELECT COUNT(*) c FROM conversations WHERE type='group'"),
         totalMessages: await c('SELECT COUNT(*) c FROM messages WHERE deleted=0'),
-        recentJoins: (await qa('SELECT * FROM users ORDER BY created_at DESC LIMIT 10')).map(pubUser),
+        recentJoins: await Promise.all((await qa('SELECT * FROM users ORDER BY created_at DESC LIMIT 10')).map((u) => pubUserFor(u, me.id))),
       });
     }
     if (p === '/api/admin/users') {
-      return sendJson(res, 200, { users: (await qa('SELECT * FROM users ORDER BY created_at DESC')).map(pubUser) });
+      return sendJson(res, 200, { users: await Promise.all((await qa('SELECT * FROM users ORDER BY created_at DESC')).map((u) => pubUserFor(u, me.id))) });
     }
     const m = p.match(/^\/api\/admin\/users\/(\d+)\/(role|disable|delete)$/);
     if (m && method === 'POST') {
@@ -695,13 +753,13 @@ async function handleApi(req, res, url) {
         if (OWNER_EMAIL) return err(res, 403, 'Owner Panel locked hai — koi aur admin nahi ban sakta');
         const role = body.role === 'admin' ? 'admin' : 'user';
         await run('UPDATE users SET role=? WHERE id=?', role, target.id);
-        return sendJson(res, 200, { ok: true, user: pubUser(await q('SELECT * FROM users WHERE id=?', target.id)) });
+        return sendJson(res, 200, { ok: true, user: await pubUserFor(await q('SELECT * FROM users WHERE id=?', target.id), me.id) });
       }
       if (m[2] === 'disable') {
         const dis = body.disabled ? 1 : 0;
         await run('UPDATE users SET disabled=? WHERE id=?', dis, target.id);
         if (dis) await run('DELETE FROM sessions WHERE user_id=?', target.id);
-        return sendJson(res, 200, { ok: true, user: pubUser(await q('SELECT * FROM users WHERE id=?', target.id)) });
+        return sendJson(res, 200, { ok: true, user: await pubUserFor(await q('SELECT * FROM users WHERE id=?', target.id), me.id) });
       }
       // delete user + related rows
       for (const sql of [
@@ -741,17 +799,20 @@ async function handleApi(req, res, url) {
       String(body.avatarEmoji || '👑').slice(0, 8), String(body.avatarColor || '#168BFF').slice(0, 16),
       avatarData, avatarMime, avatarUpdated, me.id);
     checkpointDb(); // profile_complete=1 pakka disk par save
-    return sendJson(res, 200, { user: pubUser(await q('SELECT * FROM users WHERE id=?', me.id)) });
+    return sendJson(res, 200, { user: pubUser(await q('SELECT * FROM users WHERE id=?', me.id), me.id) });
   }
   if (p === '/api/settings' && method === 'POST') {
     if (needAuth()) return;
     if (body.privacyMsg && !['friends', 'everyone'].includes(body.privacyMsg)) return err(res, 400, 'Invalid privacy');
     if (body.theme && !['dark', 'light'].includes(body.theme)) return err(res, 400, 'Invalid theme');
     if (body.language && !/^[a-z]{2,3}$/.test(body.language)) return err(res, 400, 'Invalid language');
-    await run('UPDATE users SET privacy_msg=COALESCE(?,privacy_msg), notif_enabled=COALESCE(?,notif_enabled), accent=COALESCE(?,accent), theme=COALESCE(?,theme), language=COALESCE(?,language) WHERE id=?',
+    if (body.avatarPrivacy !== undefined && !AVATAR_PRIVACY_VALUES.includes(body.avatarPrivacy)) return err(res, 400, 'Invalid avatar privacy');
+    if (body.presence !== undefined && !PRESENCE_VALUES.includes(body.presence)) return err(res, 400, 'Invalid presence');
+    await run('UPDATE users SET privacy_msg=COALESCE(?,privacy_msg), notif_enabled=COALESCE(?,notif_enabled), accent=COALESCE(?,accent), theme=COALESCE(?,theme), language=COALESCE(?,language), avatar_privacy=COALESCE(?,avatar_privacy), presence=COALESCE(?,presence) WHERE id=?',
       body.privacyMsg || null, body.notifEnabled === undefined ? null : (body.notifEnabled ? 1 : 0),
-      body.accent ? String(body.accent).slice(0, 16) : null, body.theme || null, body.language || null, me.id);
-    return sendJson(res, 200, { user: pubUser(await q('SELECT * FROM users WHERE id=?', me.id)) });
+      body.accent ? String(body.accent).slice(0, 16) : null, body.theme || null, body.language || null,
+      body.avatarPrivacy || null, body.presence || null, me.id);
+    return sendJson(res, 200, { user: pubUser(await q('SELECT * FROM users WHERE id=?', me.id), me.id) });
   }
   if (p === '/api/account/delete' && method === 'POST') {
     if (needAuth()) return;
@@ -766,18 +827,22 @@ async function handleApi(req, res, url) {
   }
   const avatarMatch = p.match(/^\/api\/(?:users\/)?(\d+)\/avatar$/) || p.match(/^\/api\/avatar\/(\d+)$/);
   if (avatarMatch) {
-    // Profile photo sabko dikhti hai (friends, chat header, groups, discover)
-    const u = await q('SELECT avatar_data,avatar_mime,avatar_file,avatar_updated FROM users WHERE id=?', +avatarMatch[1]);
+    // Avatar privacy: self hamesha; everyone = koi bhi logged-in;
+    // friends = sirf accepted friends; nobody = sirf self; blocked = 403.
+    if (needAuth()) return;
+    const u = await q('SELECT id,avatar_data,avatar_mime,avatar_file,avatar_updated,avatar_privacy FROM users WHERE id=?', +avatarMatch[1]);
     if (!u) return err(res, 404, 'No avatar');
+    if (!await canViewAvatar(me.id, u)) return err(res, 403, 'Avatar private hai');
     if (u.avatar_data) {
       const buf = Buffer.from(u.avatar_data, 'base64');
-      res.writeHead(200, { 'Content-Type': u.avatar_mime || 'image/jpeg', 'Content-Length': buf.length, 'Cache-Control': 'public, max-age=86400' });
+      // private/no-store: privacy badalte hi purani cached photo na dikhe
+      res.writeHead(200, { 'Content-Type': u.avatar_mime || 'image/jpeg', 'Content-Length': buf.length, 'Cache-Control': 'private, no-store' });
       return res.end(buf);
     }
     if (!u.avatar_file) return err(res, 404, 'No avatar');
     const fp = path.join(UPLOAD_DIR, path.basename(u.avatar_file));
     if (!fs.existsSync(fp)) return err(res, 404, 'No avatar');
-    res.writeHead(200, { 'Content-Type': fp.endsWith('.png') ? 'image/png' : 'image/jpeg', 'Cache-Control': 'public, max-age=3600' });
+    res.writeHead(200, { 'Content-Type': fp.endsWith('.png') ? 'image/png' : 'image/jpeg', 'Cache-Control': 'private, no-store' });
     return fs.createReadStream(fp).pipe(res);
   }
 
@@ -787,7 +852,7 @@ async function handleApi(req, res, url) {
     const term = '%' + String(url.searchParams.get('q') || '').replace(/[%_]/g, '') + '%';
     const rows = await qa(`SELECT * FROM users WHERE id!=? AND profile_complete=1 AND username IS NOT NULL
       AND (lower(username) LIKE lower(?) OR lower(display_name) LIKE lower(?)) ORDER BY username LIMIT 30`, me.id, term, term);
-    return sendJson(res, 200, { users: await Promise.all(rows.map(async (u) => ({ ...pubUser(u), relation: await relation(me.id, u.id) }))) });
+    return sendJson(res, 200, { users: await Promise.all(rows.map(async (u) => ({ ...await pubUserFor(u, me.id), relation: await relation(me.id, u.id) }))) });
   }
   async function relation(a, b) {
     if (await areFriends(a, b)) return 'friends';
@@ -800,16 +865,16 @@ async function handleApi(req, res, url) {
     if (needAuth()) return;
     const rows = await qa(`SELECT u.* FROM friendships f JOIN users u ON u.id=(CASE WHEN f.a=? THEN f.b ELSE f.a END)
       WHERE f.a=? OR f.b=? ORDER BY u.display_name`, me.id, me.id, me.id);
-    return sendJson(res, 200, { friends: rows.map(pubUser) });
+    return sendJson(res, 200, { friends: await Promise.all(rows.map((u) => pubUserFor(u, me.id))) });
   }
   if (p === '/api/friends/requests') {
     if (needAuth()) return;
-    const incoming = await qa(`SELECT r.id AS "reqId", r.created_at, u.* FROM friend_requests r JOIN users u ON u.id=r.from_id
+    const incoming = await qa(`SELECT r.id AS "reqId", r.created_at AS req_created_at, u.* FROM friend_requests r JOIN users u ON u.id=r.from_id
       WHERE r.to_id=? AND r.status='pending' ORDER BY r.id DESC`, me.id);
-    const sent = await qa(`SELECT r.id AS "reqId", r.created_at, u.* FROM friend_requests r JOIN users u ON u.id=r.to_id
+    const sent = await qa(`SELECT r.id AS "reqId", r.created_at AS req_created_at, u.* FROM friend_requests r JOIN users u ON u.id=r.to_id
       WHERE r.from_id=? AND r.status='pending' ORDER BY r.id DESC`, me.id);
-    const map = (r) => ({ requestId: r.reqId, createdAt: r.created_at, user: pubUser(r) });
-    return sendJson(res, 200, { incoming: incoming.map(map), sent: sent.map(map) });
+    const map = async (r) => ({ requestId: r.reqId, createdAt: r.req_created_at, user: await pubUserFor(r, me.id) });
+    return sendJson(res, 200, { incoming: await Promise.all(incoming.map(map)), sent: await Promise.all(sent.map(map)) });
   }
   if (p === '/api/friends/request' && method === 'POST') {
     if (needAuth()) return;
@@ -870,7 +935,7 @@ async function handleApi(req, res, url) {
   if (p === '/api/discover/people') {
     if (needAuth()) return;
     const rows = await qa(`SELECT * FROM users WHERE id!=? AND profile_complete=1 AND username IS NOT NULL ORDER BY created_at DESC LIMIT 30`, me.id);
-    return sendJson(res, 200, { users: await Promise.all(rows.map(async (u) => ({ ...pubUser(u), relation: await relation(me.id, u.id) }))) });
+    return sendJson(res, 200, { users: await Promise.all(rows.map(async (u) => ({ ...await pubUserFor(u, me.id), relation: await relation(me.id, u.id) }))) });
   }
 
   // --- Conversations / groups ---
@@ -930,8 +995,8 @@ async function handleApi(req, res, url) {
     if (!conv) return err(res, 404, 'Group nahi mila');
     if (groupAction[2] === 'members') {
       if (!await isMember(cid, me.id) && !conv.is_public) return err(res, 403, 'Private group hai');
-      const rows = await qa(`SELECT u.*, m.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.conv_id=? ORDER BY m.joined_at`, cid);
-      return sendJson(res, 200, { members: rows.map((u) => ({ ...pubUser(u), role: u.role })) });
+      const rows = await qa(`SELECT u.*, m.role AS member_role FROM members m JOIN users u ON u.id=m.user_id WHERE m.conv_id=? ORDER BY m.joined_at`, cid);
+      return sendJson(res, 200, { members: await Promise.all(rows.map(async (u) => ({ ...await pubUserFor(u, me.id), role: u.member_role }))) });
     }
     if (groupAction[2] === 'join' && method === 'POST') {
       if (!conv.is_public && !await isMember(cid, me.id)) return err(res, 403, 'Ye private group hai, invite chahiye');
@@ -1103,14 +1168,14 @@ async function handleApi(req, res, url) {
     const callerName = me.display_name || me.username || 'Someone';
     for (const uid of ringingIds)
       await notify(uid, 'call', `Incoming ${type} call`, `${callerName} is calling you`);
-    return sendJson(res, 201, { call: await callOut(await q('SELECT * FROM calls WHERE id=?', callId)) });
+    return sendJson(res, 201, { call: await callOut(await q('SELECT * FROM calls WHERE id=?', callId), me.id) });
   }
   if (p === '/api/calls/incoming' && method === 'GET') {
     if (needAuth()) return;
     await expireStaleCalls(); // 60s se zyada ring = missed, list me nahi
     const rows = await qa(`SELECT c.* FROM calls c JOIN call_participants cp ON cp.call_id=c.id
       WHERE cp.user_id=? AND cp.state='ringing' AND c.state='ringing' ORDER BY c.id DESC`, me.id);
-    return sendJson(res, 200, { calls: await Promise.all(rows.map(callOut)) });
+    return sendJson(res, 200, { calls: await Promise.all(rows.map((c) => callOut(c, me.id))) });
   }
   const callRoute = p.match(/^\/api\/calls\/(\d+)(?:\/(accept|decline|end|leave|signal|signals))?$/);
   if (callRoute) {
@@ -1120,7 +1185,7 @@ async function handleApi(req, res, url) {
     if (!call) return err(res, 404, 'Call nahi mili');
     const mine = await callParticipant(callId, me.id);
     if (!mine) return err(res, 403, 'Tum is call ke participant nahi ho');
-    const out = async () => ({ call: await callOut(await q('SELECT * FROM calls WHERE id=?', callId)) });
+    const out = async () => ({ call: await callOut(await q('SELECT * FROM calls WHERE id=?', callId), me.id) });
 
     if (!action && method === 'GET') return sendJson(res, 200, await out());
 
@@ -1199,7 +1264,7 @@ async function handleApi(req, res, url) {
         try { payload = JSON.parse(s.payload); } catch (_) { /* raw string payload */ }
         return { id: s.id, fromId: s.from_id, toId: s.to_id, kind: s.kind, payload, createdAt: s.created_at };
       });
-      const summary = await callOut(await q('SELECT * FROM calls WHERE id=?', callId));
+      const summary = await callOut(await q('SELECT * FROM calls WHERE id=?', callId), me.id);
       return sendJson(res, 200, { signals, call: summary, state: summary.state });
     }
     return err(res, 404, 'Call route nahi mila');
@@ -1364,5 +1429,5 @@ const server = http.createServer(async (req, res) => {
       await new Promise((r) => setTimeout(r, 3000));
     }
   }
-  server.listen(PORT, HOST, () => console.log(`👑 KING Chat v2.0.0 running: http://localhost:${PORT}  (Google Sign-In: ${googleConfigured() ? 'configured ✅' : 'setup screen se keys daalo — Continue with Google dabao'})`));
+  server.listen(PORT, HOST, () => console.log(`👑 KING Chat v3.0.0 running: http://localhost:${PORT}  (Google Sign-In: ${googleConfigured() ? 'configured ✅' : 'setup screen se keys daalo — Continue with Google dabao'})`));
 })();
