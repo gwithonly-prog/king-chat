@@ -47,7 +47,7 @@ tr:last-child td{border-bottom:none}
   <div id="denied" class="card empty" hidden>
     <div style="font-size:44px">🔒</div>
     <p id="denied-msg" style="margin:12px 0">Ye panel sirf owner/admin ke liye hai.</p>
-    <a class="btn grad" href="/" style="display:inline-block">App me login karo</a>
+    <a class="btn grad" href="/" style="display:inline-block">Sign in to the app</a>
   </div>
   <div id="panel" hidden>
     <div class="grid" id="stats"></div>
@@ -69,21 +69,21 @@ function rolePill(u){return u.disabled?'<span class="pill off">Disabled</span>':
 async function load(){
   try{ me=(await api('/api/auth/me')).user; }catch(_){ me=null; }
   if(!me||!me.isAdmin){
-    $('#who').textContent=me?('@'+me.username+' — admin nahi hai'):'Login nahi hai';
-    $('#denied-msg').textContent=me?'Ye panel sirf owner/admin ke liye hai. Tumhara account admin nahi hai.':'Pehle app me owner account se login karo, phir ye panel khulega.';
+    $('#who').textContent=me?('@'+me.username+' — not an administrator'):'Not signed in';
+    $('#denied-msg').textContent=me?'Access denied. This panel is restricted to the owner account only.':'Sign in to the app with the owner account first, then open this panel.';
     $('#denied').hidden=false; $('#panel').hidden=true; return;
   }
   $('#who').textContent='Owner: @'+me.username+' ('+me.role+')';
   const [st,us]=await Promise.all([api('/api/admin/stats'),api('/api/admin/users')]);
   const cards=[[st.totalUsers,'Total Users 👥'],[st.joinedToday,'Aaj Join hue 🆕'],[st.joined7d,'7 din me Join 📅'],[st.onlineNow,'Online Abhi 🟢'],[st.totalGroups,'Total Groups 👑'],[st.totalMessages,'Total Messages 💬']];
   $('#stats').innerHTML=cards.map(([n,l])=>`<div class="stat"><div class="n">${n}</div><div class="l">${l}</div></div>`).join('');
-  $('#recent').innerHTML=st.recentJoins.map(u=>`<tr><td><b>${esc(u.displayName||u.username)}</b> <span class="muted">@${esc(u.username)}</span></td><td>${fmt(u.createdAt)}</td><td>${rolePill(u)}</td></tr>`).join('')||'<tr><td colspan="3" class="empty">Abhi koi user nahi</td></tr>';
+  $('#recent').innerHTML=st.recentJoins.map(u=>`<tr><td><b>${esc(u.displayName||u.username)}</b> <span class="muted">@${esc(u.username)}</span></td><td>${fmt(u.createdAt)}</td><td>${rolePill(u)}</td></tr>`).join('')||'<tr><td colspan="3" class="empty">No users yet</td></tr>';
   $('#users').innerHTML=us.users.map(u=>`<tr>
     <td>${u.online?'<span class="dot"></span>':''}<b>${esc(u.displayName||u.username)}</b><br><span class="muted small">@${esc(u.username)}${u.email?' • '+esc(u.email):''}</span></td>
     <td>${fmt(u.createdAt)}</td><td>${u.online?'<b style="color:#3ddc84">Online</b>':fmt(u.lastSeen)}</td><td>${rolePill(u)}</td>
     <td><div class="actions">${u.id===me.id||u.role==='owner'?'<span class="muted small">—</span>':`
-      <button onclick="setRole(${u.id},'${u.role==='admin'?'user':'admin'}')">${u.role==='admin'?'Admin hatao':'Admin banao'}</button>
-      <button onclick="setDisable(${u.id},${u.disabled?'false':'true'})">${u.disabled?'Enable karo':'Disable karo'}</button>
+      ${me.ownerLocked?'':`<button onclick="setRole(${u.id},'${u.role==='admin'?'user':'admin'}')">${u.role==='admin'?'Admin hatao':'Admin banao'}</button>`}
+      <button onclick="setDisable(${u.id},${u.disabled?'false':'true'})">${u.disabled?'Enable':'Disable'}</button>
       <button class="danger" onclick="delUser(${u.id},'${esc(u.username)}')">Delete</button>`}
     </div></td></tr>`).join('');
   $('#denied').hidden=true; $('#panel').hidden=false;
@@ -91,6 +91,6 @@ async function load(){
 async function act(p,body,msg){try{await api(p,{method:'POST',body});toast(msg);load()}catch(e){toast(e.message)}}
 window.setRole=(id,role)=>act(`/api/admin/users/${id}/role`,{role},role==='admin'?'Admin ban gaya ✅':'Admin hata diya');
 window.setDisable=(id,disabled)=>act(`/api/admin/users/${id}/disable`,{disabled},disabled?'User disable ho gaya 🚫':'User enable ho gaya ✅');
-window.delUser=(id,name)=>{if(confirm('@'+name+' ko hamesha ke liye delete karna hai? Ye wapas nahi aayega.'))act(`/api/admin/users/${id}/delete`,{},'User delete ho gaya 🗑️')};
+window.delUser=(id,name)=>{if(confirm('@'+name+' — permanently delete this user? This cannot be undone.'))act(`/api/admin/users/${id}/delete`,{},'User deleted 🗑️')};
 load();
 </script></body></html>
