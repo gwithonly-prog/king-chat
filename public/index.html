@@ -13,14 +13,14 @@
 <body>
 <div id="phone">
   <div id="splash">
-    <img src="/assets/logo.jpg" alt="KING Chat crown" class="splash-logo">
+    <img src="/assets/crown.jpg" onerror="this.onerror=null;this.src='/assets/logo.jpg'" alt="KING Chat crown" class="splash-logo">
     <h1 class="logo-text">KING <span>Chat</span></h1>
     <p class="tagline">Connect • Chat • Share</p>
     <div class="loader"></div>
     <p class="muted">Loading...</p>
   </div>
   <main id="app" hidden></main>
-  <div id="toast"></div>
+  <div id="toast" role="status" aria-live="polite"></div>
   <div id="sheet-root"></div>
 </div>
 <script src="/i18n.js"></script>

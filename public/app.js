@@ -79,7 +79,27 @@ const ICON_PATHS = {
   gif:'<rect x="2.5" y="5" width="19" height="14" rx="3"/><text x="12" y="15.6" text-anchor="middle" font-size="7.5" font-weight="800" letter-spacing="1" fill="currentColor" stroke="none" font-family="inherit">GIF</text>',
   sticker:'<path d="M6 3h12a2 2 0 0 1 2 2v9.5L14.5 20H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M20 14.5h-5.5V20"/><path d="M8.5 10h.01M12.5 10h.01"/><path d="M8 13.2c.8.9 1.7 1.3 2.7 1.3"/>',
   presence:'<circle cx="12" cy="12" r="8.5" opacity=".45"/><circle cx="12" cy="12" r="4.6" fill="currentColor" stroke="none"/>',
+  chats:'<path d="M8 18H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/><path d="M21 11.5a2.5 2.5 0 0 0-2.5-2.5H12A2.5 2.5 0 0 0 9.5 11.5v4L7 18.5V20h11.5A2.5 2.5 0 0 0 21 17.5Z"/><path d="M12.8 13.5h4.4M12.8 16.5h2.6"/>',
+  friends:'<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5"/><path d="M16 5.2a3.5 3.5 0 0 1 0 6.6"/><path d="M17.5 15.3c2 .6 3.5 2.2 4 4.7"/><path d="m18.6 2.6.7 1.5 1.5.7-1.5.7-.7 1.5-.7-1.5-1.5-.7 1.5-.7Z" fill="currentColor" stroke="none"/>',
+  groups:'<circle cx="12" cy="9" r="3.4"/><path d="M5.5 20c.8-3.4 3.4-5.2 6.5-5.2s5.7 1.8 6.5 5.2"/><circle cx="4.6" cy="11" r="2.3"/><circle cx="19.4" cy="11" r="2.3"/><path d="M2.2 18.6c.4-1.9 1.5-3 3.3-3.4M21.8 18.6c-.4-1.9-1.5-3-3.3-3.4"/>',
+  voiceMessage:'<path d="M21 14.5a2.5 2.5 0 0 1-2.5 2.5H8l-4.5 4v-13A2.5 2.5 0 0 1 6 5.5h12.5A2.5 2.5 0 0 1 21 8Z"/><path d="M7.5 10.5v3M11 9v6M14.5 10v4M18 11v2"/>',
+  vip:'<path d="M12 21.5s7.5-3.4 7.5-9.5V5.2L12 2.5 4.5 5.2V12c0 6.1 7.5 9.5 7.5 9.5Z"/><path d="m8.2 14.8-.8-5 3.2 2.4L12 8l1.4 4.2 3.2-2.4-.8 5Z"/><path d="M8.2 17h7.6"/>',
+  privacy:'<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3.2"/><path d="m4.5 4.5 15 15"/>',
+  security:'<path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10Z"/><rect x="9" y="11" width="6" height="5" rx="1.4"/><path d="M10.5 11V9.5a1.5 1.5 0 0 1 3 0V11"/>',
+  presenceOffline:'<circle cx="12" cy="12" r="8.5" opacity=".45"/><circle cx="12" cy="12" r="4.6"/>',
+  presenceBusy:'<circle cx="12" cy="12" r="8.5" opacity=".45"/><path d="M7.5 12h9" stroke-width="3.4"/>',
+  presenceAway:'<circle cx="12" cy="12" r="8.5" opacity=".45"/><path d="M15.5 8.5A5 5 0 1 0 15.5 15.5 6.4 6.4 0 0 1 15.5 8.5Z" fill="currentColor" stroke="none"/>',
+  presenceDnd:'<circle cx="12" cy="12" r="8.5" opacity=".45"/><path d="m7 7 10 10" stroke-width="3"/>',
 };
+/* Canonical V3 inventory names (44) mapped onto the one SVG family above. */
+Object.assign(ICON_PATHS, {
+  discover: ICON_PATHS.compass, profile: ICON_PATHS.user, notifications: ICON_PATHS.bell,
+  add: ICON_PATHS.plus, gallery: ICON_PATHS.image, microphone: ICON_PATHS.mic,
+  voiceCall: ICON_PATHS.phone, accept: ICON_PATHS.phoneIncoming, decline: ICON_PATHS.phoneOff,
+  mute: ICON_PATHS.micOff, attach: ICON_PATHS.clip, emoji: ICON_PATHS.smile,
+  gaming: ICON_PATHS.gamepad, online: ICON_PATHS.presence, offline: ICON_PATHS.presenceOffline,
+  busy: ICON_PATHS.presenceBusy, away: ICON_PATHS.presenceAway, dnd: ICON_PATHS.presenceDnd,
+});
 ICON_PATHS.endCall = ICON_PATHS.phoneOff;
 ICON_PATHS.events = ICON_PATHS.calendar;
 ICON_PATHS.premium = ICON_PATHS.gem;
@@ -92,10 +112,25 @@ const I = (n, size = 22, accent = false) => {
   const defs = accent ? `<defs><linearGradient id="${gid}" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#a5ff00"/><stop offset="1" stop-color="#00e5ff"/></linearGradient></defs>` : '';
   return `<svg class="svg-ic king-ic${accent ? ' king-ic-accent' : ''}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${accent ? `url(#${gid})` : 'currentColor'}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${defs}${ICON_PATHS[n] || ''}</svg>`;
 };
-const emptyIcon = (n) => `<span class="big empty-ic">${I(n, 52)}</span>`;
+const emptyIcon = (n) => `<span class="state-art state-empty" aria-hidden="true"><span class="state-crown">${I('crown', 20, true)}</span>${I(n, 44, true)}</span>`;
+/* Crown-themed state illustrations: empty / loading / success / warning / error */
+function stateArt(kind = 'empty', size = 76) {
+  const badge = { success: I('check', 22), warning: '<span class="state-bang">!</span>', error: I('x', 20), loading: '', empty: I('message', 20) }[kind] ?? '';
+  return `<span class="state-art state-${kind}" style="width:${size}px;height:${size}px" aria-hidden="true">
+    ${kind === 'loading' ? '<span class="state-ring"></span>' : ''}
+    <span class="state-crown-lg">${I('crown', Math.round(size * 0.52), true)}</span>
+    ${badge ? `<span class="state-badge">${badge}</span>` : ''}</span>`;
+}
+const loadingState = () => `<div class="empty" role="status">${stateArt('loading')}<div>${t('loading')}</div></div>`;
+const crownImg = (style = '', cls = '') => `<img src="/assets/crown.jpg" onerror="this.onerror=null;this.src='/assets/logo.jpg'" alt="KING Chat crown" class="${cls}" style="${style}">`;
+const PRESENCE = ['online', 'busy', 'away', 'dnd'];
+const presenceOf = (u) => (u && PRESENCE.includes(u.presence) ? u.presence : (u && u.online ? 'online' : 'offline'));
+const presenceLabel = (v) => t({ online: 'online', busy: 'busy', away: 'away', dnd: 'doNotDisturb', offline: 'offline' }[v] || 'offline');
+const isVerified = (u) => !!(u && (u.verified || u.isVerified));
+const verifiedBadge = (u, size = 16) => isVerified(u) ? `<span class="verified-ic" title="${esc(t('verified'))}" aria-label="${esc(t('verified'))}">${I('verified', size, true)}</span>` : '';
 
 const CATEGORIES = ['All', 'Gaming', 'Minecraft', 'Anime', 'Tech', 'General', 'Study', 'Music', 'Sports'];
-const CAT_ICON = { Gaming: 'gamepad', Minecraft: 'box', Anime: 'sparkles', Tech: 'cpu', General: 'crown', Study: 'book', Music: 'music', Sports: 'trophy', All: 'globe' };
+const CAT_ICON = { Gaming: 'gaming', Minecraft: 'box', Anime: 'sparkles', Tech: 'cpu', General: 'crown', Study: 'book', Music: 'music', Sports: 'trophy', All: 'globe' };
 
 async function api(path, opts = {}) {
   const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined });
@@ -104,11 +139,21 @@ async function api(path, opts = {}) {
   return data;
 }
 const post = (path, body) => api(path, { method: 'POST', body: body || {} });
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2800); }
+function toast(msg, kind) {
+  const el = $('#toast'); if (!el) return;
+  if (!kind) kind = /denied|failed|could not|not supported|not granted|larger than|no longer|connection was lost|not available/i.test(msg) ? 'error'
+    : /busy|declined|missed|no answer|cancelled|already in a call|answer or decline/i.test(msg) ? 'warning'
+    : /saved|sent|added|joined|created|copied|configured|successful|removed|unblocked|deleted|logged out|speaker on|speaker off|notifications on|notifications off|signed in/i.test(msg) ? 'success' : 'empty';
+  el.innerHTML = `<span class="toast-ic toast-${kind}">${kind === 'success' ? I('check', 16) : kind === 'error' ? I('x', 15) : kind === 'warning' ? '<b>!</b>' : I('crown', 16, true)}</span><span>${esc(msg)}</span>`;
+  el.classList.add('show'); clearTimeout(el._h); el._h = setTimeout(() => el.classList.remove('show'), 3200);
+}
 function avatarHtml(u, cls = '') {
   if (!u) return `<div class="avatar ${cls}" style="background:#1a2236;color:var(--lime)">${I('crown', cls === 'lg' ? 44 : 24)}</div>`;
-  if (u.avatarUrl) return `<span style="position:relative;flex:none"><img class="avatar ${cls}" src="${u.avatarUrl}" alt="">${u.online ? '<span class="dot"></span>' : ''}</span>`;
-  return `<span style="position:relative;flex:none"><span class="avatar ${cls}" style="background:linear-gradient(135deg,${esc(u.avatarColor || '#168BFF')},#0a0f1e);display:grid">${esc(u.avatarEmoji || '👑')}</span>${u.online ? '<span class="dot"></span>' : ''}</span>`;
+  const pres = presenceOf(u);
+  const dot = pres !== 'offline' ? `<span class="dot presence-${pres}" title="${esc(presenceLabel(pres))}"></span>` : '';
+  if (u.avatarUrl && !u.avatarHidden) return `<span style="position:relative;flex:none"><img class="avatar ${cls}" src="${esc(u.avatarUrl)}" alt="">${dot}</span>`;
+  const inner = u.avatarHidden ? I('privacy', cls === 'lg' ? 40 : 22) : esc(u.avatarEmoji || '👑');
+  return `<span style="position:relative;flex:none"><span class="avatar ${cls}" style="background:linear-gradient(135deg,${esc(u.avatarColor || '#168BFF')},#0a0f1e);display:grid;color:#fff">${inner}</span>${dot}</span>`;
 }
 function fmtTime(ts) {
   const d = new Date(ts), now = new Date();
@@ -125,29 +170,44 @@ function applyTheme(theme) {
 }
 try { applyTheme(localStorage.getItem('kc_theme') || 'dark'); } catch (_) { applyTheme('dark'); }
 function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } currentConv = null; }
+function enhanceA11y(root) {
+  if (!root) return;
+  root.querySelectorAll('[onclick]').forEach((el) => {
+    if (['BUTTON', 'A', 'INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName)) return;
+    if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0');
+    if (!el.hasAttribute('role')) el.setAttribute('role', 'button');
+    if (!el.dataset.kb) {
+      el.dataset.kb = '1';
+      el.addEventListener('keydown', (e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && e.target === el) { e.preventDefault(); el.click(); }
+      });
+    }
+  });
+}
 function sheet(html) {
-  $('#sheet-root').innerHTML = `<div class="sheet-wrap" onclick="if(event.target===this)closeSheet()"><div class="sheet">${html}</div></div>`;
+  $('#sheet-root').innerHTML = `<div class="sheet-wrap" onclick="if(event.target===this)closeSheet()"><div class="sheet" role="dialog" aria-modal="true">${html}</div></div>`;
+  enhanceA11y($('#sheet-root'));
 }
 function closeSheet() { $('#sheet-root').innerHTML = ''; }
 window.closeSheet = closeSheet;
 
 function bottomNav(active) {
-  const item = (key, ic, label, fn) => `<div class="nav-item ${active === key ? 'active' : ''}" onclick="${fn}"><span class="ic">${I(ic, 24, active === key)}</span>${label}</div>`;
+  const item = (key, ic, label, fn) => `<div class="nav-item ${active === key ? 'active' : ''}" onclick="${fn}" aria-label="${esc(label)}" aria-current="${active === key ? 'page' : 'false'}"><span class="ic">${I(ic, 24, active === key)}</span>${label}</div>`;
   return `<nav class="bottom-nav">
     ${item('home', 'home', t('home'), 'showHome()')}
-    ${item('friends', 'users', t('friends'), 'showFriends()')}
-    <div class="nav-item"><button class="nav-plus" onclick="showPlusMenu()" aria-label="New">${I('plus', 26)}</button></div>
-    ${item('discover', 'compass', t('discover'), 'showDiscover()')}
-    ${item('profile', 'user', t('profile'), 'showProfile()')}
+    ${item('friends', 'friends', t('friends'), 'showFriends()')}
+    <div class="nav-item"><button class="nav-plus" onclick="showPlusMenu()" aria-label="${esc(t('add'))}">${I('add', 26)}</button></div>
+    ${item('discover', 'discover', t('discover'), 'showDiscover()')}
+    ${item('profile', 'profile', t('profile'), 'showProfile()')}
   </nav>`;
 }
-function setScreen(html, nav) { $('#app').innerHTML = html + (nav ? bottomNav(nav) : ''); window.scrollTo(0, 0); }
+function setScreen(html, nav) { $('#app').innerHTML = html + (nav ? bottomNav(nav) : ''); enhanceA11y($('#app')); window.scrollTo(0, 0); }
 
 // ---------- Auth screens ----------
 function showAuth(mode = 'login') {
   stopPolling();
   setScreen(`<div class="screen no-nav center">
-    <img src="/assets/logo.jpg" style="width:84px;height:84px;border-radius:24px;object-fit:cover;box-shadow:0 0 44px rgba(0,229,255,.45);margin-top:14px">
+    ${crownImg('width:84px;height:84px;border-radius:24px;object-fit:cover;box-shadow:0 0 44px rgba(0,229,255,.45);margin-top:14px')}
     <h1 class="logo-text" style="font-size:44px">KING <span>Chat</span></h1>
     <p class="muted" style="margin-bottom:22px">${t('signIn')}<br><span class="small">Connect • Chat • Share</span></p>
     <button class="btn white" onclick="googleLogin()"><span style="font-weight:900;color:#4285F4">G</span>&nbsp; ${t('continueGoogle')}</button>
@@ -189,7 +249,7 @@ async function showGoogleSetup() {
   let redirectUri = location.origin + '/auth/google/callback';
   try { const cfg = await api('/api/config'); if (cfg.redirectUri) redirectUri = cfg.redirectUri; } catch (_) {}
   setScreen(`<div class="screen no-nav">
-    <div class="topbar"><button class="icon-btn" onclick="showAuth()">${I('back')}</button><h1 class="title">Google Login Setup</h1></div>
+    <div class="topbar"><button class="icon-btn" onclick="showAuth()" aria-label="Back">${I('back')}</button><h1 class="title">Google Login Setup</h1></div>
     <p class="muted" style="line-height:1.65">Your <b>Client ID is already created</b> and filled in below. You only need to paste the <b>Client Secret</b> — it takes one minute:</p>
     <div class="card" style="margin:16px 0;line-height:1.85">
       <b>1.</b> <a href="https://console.cloud.google.com" target="_blank" rel="noopener">console.cloud.google.com</a> — select the <b>KING Chat</b> project at the top<br>
@@ -242,7 +302,7 @@ function showProfileSetup(edit = false) {
   stopPolling();
   setupAvatar = { emoji: me.avatarEmoji || '👑', color: me.avatarColor || '#168BFF', image: null, remove: false };
   setScreen(`<div class="screen no-nav">
-    <div class="topbar">${edit ? '<button class="icon-btn" onclick="showProfile()">'+I('back')+'</button>' : ''}<h1 class="title">${edit ? t('editProfile') : 'Set Up Your Profile'}</h1></div>
+    <div class="topbar">${edit ? '<button class="icon-btn" onclick="showProfile()" aria-label="Back">'+I('back')+'</button>' : ''}<h1 class="title">${edit ? t('editProfile') : 'Set Up Your Profile'}</h1></div>
     <p class="muted">${edit ? 'Update your profile details.' : 'Choose a username and profile photo.'}</p>
     <div class="center" style="margin:22px 0">
       <div id="setup-avatar">${avatarHtml(me, 'lg')}</div>
@@ -318,24 +378,30 @@ function readFileB64(file) {
 // ---------- Home ----------
 async function showHome() {
   stopPolling();
-  setScreen('<div class="screen"><div class="empty">'+emptyIcon('message')+t('loading')+'</div></div>', 'home');
+  setScreen('<div class="screen">'+loadingState()+'</div>', 'home');
   const [convs, stats] = await Promise.all([api('/api/conversations'), api('/api/stats')]);
   const recent = convs.conversations;
   setScreen(`<div class="screen">
     <div class="topbar">
-      <img src="/assets/logo.jpg" style="width:42px;height:42px;border-radius:13px;object-fit:cover">
+      ${crownImg('width:44px;height:44px;border-radius:13px;object-fit:cover')}
       <h1 class="title">KING <span class="lime" style="font-style:italic">Chat</span></h1>
       <div class="spacer"></div>
-      <button class="icon-btn" onclick="showSearch()">${I('search')}</button>
-      <button class="icon-btn" onclick="showNotifications()">${I('bell')}${stats.unreadNotifs ? `<span class="badge">${stats.unreadNotifs}</span>` : ''}</button>
-      <button class="icon-btn" onclick="showSettings()">${I('settings')}</button>
+      <button class="icon-btn" onclick="showSearch()" aria-label="${esc(t('search'))}">${I('search')}</button>
+      <button class="icon-btn" onclick="showNotifications()" aria-label="${esc(t('notifications'))}">${I('notifications')}${stats.unreadNotifs ? `<span class="badge">${stats.unreadNotifs}</span>` : ''}</button>
+      <button class="icon-btn" onclick="showSettings()" aria-label="${esc(t('settings'))}">${I('settings')}</button>
     </div>
     <div class="banner"><div style="flex:1"><h2>${t('welcomeBack')}, ${esc(me.displayName || me.username)}</h2>
       <p class="muted small" style="margin-top:5px">${t('welcomeSub')}</p></div>
-      <img src="/assets/logo.jpg"></div>
+      ${crownImg('')}</div>
+    <div class="tiles home-tiles">
+      <div class="tile" onclick="showChats()" aria-label="${esc(t('chats'))}"><span class="ic">${I('chats',26)}</span>${t('chats')}<span class="tile-count">${stats.chats}</span></div>
+      <div class="tile" onclick="showFriends()" aria-label="${esc(t('friends'))}"><span class="ic">${I('friends',26)}</span>${t('friends')}<span class="tile-count">${stats.friends}</span></div>
+      <div class="tile" onclick="showGroups()" aria-label="${esc(t('groups'))}"><span class="ic">${I('groups',26)}</span>${t('groups')}<span class="tile-count">${stats.groups}</span></div>
+      <div class="tile" onclick="showDiscover()" aria-label="${esc(t('discover'))}"><span class="ic">${I('discover',26)}</span>${t('discover')}<span class="tile-count">${I('story',14)}</span></div>
+    </div>
     <div style="display:flex;align-items:center"><h2 class="sec" style="flex:1;margin:6px 0">${t('recentChats')}</h2>
       <a href="#" onclick="showChats();return false" class="small">${t('seeAll')}</a></div>
-    ${recent.length ? recent.slice(0, 12).map(convRow).join('') : `<div class="empty">${emptyIcon('message')}Welcome to KING Chat!<br>You have no chats yet. Search for a friend by username to send a friend request, or tap + to create your first group.</div>`}
+    ${recent.length ? recent.slice(0, 12).map(convRow).join('') : `<div class="empty">${emptyIcon('chats')}Welcome to KING Chat!<br>You have no chats yet. Search for a friend by username to send a friend request, or tap + to create your first group.</div>`}
   </div>`, 'home');
 }
 window.showHome = showHome;
@@ -352,16 +418,16 @@ function convRow(c) {
 async function showChats() {
   stopPolling();
   const d = await api('/api/conversations');
-  setScreen(`<div class="screen"><div class="topbar"><button class="icon-btn" onclick="showHome()">${I('back')}</button><h1 class="title">${t('chats')}</h1></div>
-    ${d.conversations.length ? d.conversations.map(convRow).join('') : '<div class="empty">'+emptyIcon('message')+'You have no chats yet.<br>Add friends from the Friends tab and your chats will appear here.</div>'}
+  setScreen(`<div class="screen"><div class="topbar"><button class="icon-btn" onclick="showHome()" aria-label="Back">${I('back')}</button><h1 class="title">${t('chats')}</h1></div>
+    ${d.conversations.length ? d.conversations.map(convRow).join('') : '<div class="empty">'+emptyIcon('chats')+'You have no chats yet.<br>Add friends from the Friends tab and your chats will appear here.</div>'}
   </div>`, 'home');
 }
 window.showChats = showChats;
 function showPlusMenu() {
   sheet(`<h2 class="sec" style="margin-top:0">What would you like to do?</h2>
     <div class="menu-item" onclick="closeSheet();showSearch()"><span class="ic">${I('userPlus')}</span>${t('addFriend')} / New Chat<span class="chev">${I('chev',18)}</span></div>
-    <div class="menu-item" onclick="closeSheet();showCreateGroup()"><span class="ic">${I('users')}</span>${t('createGroup')}<span class="chev">${I('chev',18)}</span></div>
-    <div class="menu-item" onclick="closeSheet();showGroups()"><span class="ic">${I('globe')}</span>Join a Public Group<span class="chev">${I('chev',18)}</span></div>
+    <div class="menu-item" onclick="closeSheet();showCreateGroup()"><span class="ic">${I('groups')}</span>${t('createGroup')}<span class="chev">${I('chev',18)}</span></div>
+    <div class="menu-item" onclick="closeSheet();showGroups()"><span class="ic">${I('communities')}</span>Join a Public Group<span class="chev">${I('chev',18)}</span></div>
     <div class="menu-item" onclick="closeSheet();showFriends('requests')"><span class="ic">${I('mail')}</span>${t('requests')}<span class="chev">${I('chev',18)}</span></div>`);
 }
 window.showPlusMenu = showPlusMenu;
@@ -376,12 +442,12 @@ function relationBtn(u) {
 }
 function userRow(u, extra = '') {
   return `<div class="row" style="cursor:default">${avatarHtml(u)}
-    <div class="grow"><b>${esc(u.displayName || u.username)}</b> ${u.online ? '<span class="lime small">● '+t('online')+'</span>' : ''}
+    <div class="grow"><b>${esc(u.displayName || u.username)}</b> ${verifiedBadge(u)} ${presenceOf(u) !== 'offline' ? `<span class="presence-txt presence-${presenceOf(u)} small">${I(presenceOf(u),13)} ${esc(presenceLabel(presenceOf(u)))}</span>` : ''}
     <div class="muted small ellipsis">@${esc(u.username)}${u.bio ? ' • ' + esc(u.bio) : ''}</div></div>${extra || relationBtn(u)}</div>`;
 }
 function showSearch() {
   stopPolling();
-  setScreen(`<div class="screen"><div class="topbar"><button class="icon-btn" onclick="showHome()">${I('back')}</button><h1 class="title">Find Friends</h1></div>
+  setScreen(`<div class="screen"><div class="topbar"><button class="icon-btn" onclick="showHome()" aria-label="Back">${I('back')}</button><h1 class="title">Find Friends</h1></div>
     <input id="search-q" placeholder="Search by username..." oninput="doSearch(this.value)">
     <div id="search-results" style="margin-top:12px"><div class="empty">${emptyIcon('search')}Type a username to find your friend.</div></div>
   </div>`, 'friends');
@@ -394,7 +460,7 @@ window.doSearch = (v) => {
   searchTimer = setTimeout(async () => {
     const d = await api('/api/users/search?q=' + encodeURIComponent(v)).catch(() => ({ users: [] }));
     const el = $('#search-results'); if (!el) return;
-    el.innerHTML = d.users.length ? d.users.map((u) => userRow(u)).join('') : '<div class="empty">No users found.</div>';
+    el.innerHTML = d.users.length ? d.users.map((u) => userRow(u)).join('') : '<div class="empty">'+emptyIcon('search')+'No users found.</div>';
   }, 250);
 };
 window.sendRequest = async (id, btn) => {
@@ -410,14 +476,14 @@ window.startDirect = async (id) => {
 // ---------- Friends ----------
 async function showFriends(tab = 'all') {
   stopPolling();
-  setScreen('<div class="screen"><div class="empty">'+t('loading')+'</div></div>', 'friends');
+  setScreen('<div class="screen">'+loadingState()+'</div>', 'friends');
   const [f, r] = await Promise.all([api('/api/friends'), api('/api/friends/requests')]);
   let body = '';
   if (tab === 'all' || tab === 'online') {
     const list = tab === 'online' ? f.friends.filter((u) => u.online) : f.friends;
     body = list.length ? list.map((u) => userRow(u, `<button class="btn sm" onclick="startDirect(${u.id})">Chat</button>
-      <button class="icon-btn" onclick="friendMenu(${u.id},'${esc(u.username)}')">${I('more')}</button>`)).join('')
-      : `<div class="empty">${emptyIcon('users')}${tab === 'online' ? 'No friends are online right now.' : 'You have no friends yet.<br>Search to add a friend!'}</div>`;
+      <button class="icon-btn" onclick="friendMenu(${u.id},'${esc(u.username)}')" aria-label="More options for ${esc(u.username)}">${I('more')}</button>`)).join('')
+      : `<div class="empty">${emptyIcon('groups')}${tab === 'online' ? 'No friends are online right now.' : 'You have no friends yet.<br>Search to add a friend!'}</div>`;
   } else if (tab === 'requests') {
     body = `<h2 class="sec">${t('incomingRequests')} (${r.incoming.length})</h2>` +
       (r.incoming.length ? r.incoming.map((x) => `<div class="card" style="margin-bottom:10px">${userRow(x.user, '')}
@@ -425,15 +491,15 @@ async function showFriends(tab = 'all') {
         <div style="display:flex;gap:10px;margin-top:12px">
         <button class="btn sm" style="flex:1;background:var(--blue);color:#fff" onclick="reqAction(${x.requestId},'accept')">${t('accept')}</button>
         <button class="btn ghost sm" style="flex:1" onclick="reqAction(${x.requestId},'decline')">${t('decline')}</button></div></div>`).join('')
-        : '<div class="empty">No new requests.</div>') +
+        : '<div class="empty">'+emptyIcon('friends')+'No new requests.</div>') +
       `<h2 class="sec">${t('sentRequests')} (${r.sent.length})</h2>` +
       (r.sent.length ? r.sent.map((x) => userRow(x.user, `<button class="btn ghost sm" onclick="reqAction(${x.requestId},'cancel')">${t('cancel')}</button>`)).join('')
         : '<p class="muted small">No pending sent requests.</p>');
   }
   setScreen(`<div class="screen">
     <div class="topbar"><h1 class="title" style="flex:1">${t('friends')}</h1>
-      <button class="icon-btn" onclick="showSearch()">${I('search')}</button>
-      <button class="icon-btn" onclick="showSearch()">${I('userPlus')}</button></div>
+      <button class="icon-btn" onclick="showSearch()" aria-label="${esc(t('search'))}">${I('search')}</button>
+      <button class="icon-btn" onclick="showSearch()" aria-label="${esc(t('addFriend'))}">${I('userPlus')}</button></div>
     <div class="tabs">
       <button class="tab ${tab === 'all' ? 'active' : ''}" onclick="showFriends('all')">${t('all')}</button>
       <button class="tab ${tab === 'online' ? 'active' : ''}" onclick="showFriends('online')">${t('online')}</button>
@@ -457,7 +523,7 @@ window.blockUser = async (id) => { await post('/api/friends/block', { userId: id
 // ---------- Groups / Discover ----------
 async function showGroups(tab = 'popular', cat = 'All') {
   stopPolling();
-  setScreen('<div class="screen"><div class="empty">'+t('loading')+'</div></div>', 'discover');
+  setScreen('<div class="screen">'+loadingState()+'</div>', 'discover');
   let groups = [];
   if (tab === 'mine') {
     const d = await api('/api/conversations');
@@ -467,8 +533,8 @@ async function showGroups(tab = 'popular', cat = 'All') {
     groups = d.groups;
   }
   setScreen(`<div class="screen">
-    <div class="topbar"><button class="icon-btn" onclick="showHome()">${I('back')}</button><h1 class="title" style="flex:1">${t('groups')}</h1>
-      <button class="icon-btn" onclick="showCreateGroup()">${I('plus')}</button></div>
+    <div class="topbar"><button class="icon-btn" onclick="showHome()" aria-label="Back">${I('back')}</button><h1 class="title" style="flex:1">${t('groups')}</h1>
+      <button class="icon-btn" onclick="showCreateGroup()" aria-label="${esc(t('createGroup'))}">${I('add')}</button></div>
     <div class="tabs">
       <button class="tab ${tab === 'popular' ? 'active' : ''}" onclick="showGroups('popular')">${t('popular')}</button>
       <button class="tab ${tab === 'mine' ? 'active' : ''}" onclick="showGroups('mine')">${t('myGroups')}</button>
@@ -481,7 +547,7 @@ async function showGroups(tab = 'popular', cat = 'All') {
       ${g.joined ? '<button class="btn ghost sm" onclick="event.stopPropagation();openChat(' + g.id + ')">'+t('open')+'</button>'
         : `<button class="btn sm" style="background:var(--blue);color:#fff" onclick="event.stopPropagation();joinGroup(${g.id})">${t('join')}</button>`}
       ${g.unread ? `<span class="unread">${g.unread}</span>` : ''}</div>`).join('')
-      : '<div class="empty">'+emptyIcon('users')+'No groups found. Create the first one!</div>'}
+      : '<div class="empty">'+emptyIcon('groups')+'No groups found. Create the first one!</div>'}
     <div style="height:16px"></div><button class="btn" onclick="showCreateGroup()">${t('createGroup')}</button>
   </div>`, 'discover');
 }
@@ -493,7 +559,7 @@ window.joinGroup = async (id) => {
 function showCreateGroup() {
   stopPolling();
   setScreen(`<div class="screen no-nav">
-    <div class="topbar"><button class="icon-btn" onclick="showGroups()">${I('back')}</button><h1 class="title">${t('createGroup')}</h1></div>
+    <div class="topbar"><button class="icon-btn" onclick="showGroups()" aria-label="Back">${I('back')}</button><h1 class="title">${t('createGroup')}</h1></div>
     <label class="lbl">Group Name</label><input id="g-name" placeholder="My Group">
     <label class="lbl">Category</label>
     <div class="chips" id="g-cats">${CATEGORIES.slice(1).map((c, i) => `<span class="chip ${i === 4 ? 'active' : ''}" data-cat="${c}" onclick="pickChip(this,'g-cats')">${I(CAT_ICON[c],16)} ${c}</span>`).join('')}</div>
@@ -502,7 +568,7 @@ function showCreateGroup() {
     <input id="g-emoji" value="👑" style="margin-top:8px">
     <label class="lbl">Description</label><input id="g-desc" placeholder="What is this group about?">
     <div class="menu-item"><span class="ic">${I('globe')}</span>Public group (anyone can join)
-      <span class="switch on" id="g-public" onclick="this.classList.toggle('on')"></span></div>
+      <span class="switch on" id="g-public" role="switch" aria-checked="true" aria-label="Public group" onclick="this.classList.toggle('on');this.setAttribute('aria-checked',this.classList.contains('on'))"></span></div>
     <div style="height:18px"></div>
     <button class="btn" onclick="doCreateGroup()">${t('createGroup')}</button>
   </div>`);
@@ -533,9 +599,9 @@ async function showDiscover() {
       <span class="avatar" style="background:linear-gradient(135deg,#168BFF,#0a0f1e);display:grid">${esc(x.avatarEmoji)}</span>
       <div class="grow"><b>${esc(x.title)}</b><div class="muted small">${x.memberCount} ${t('members')} • ${esc(x.category)}</div></div>
       ${x.joined ? '<span class="lime small">Joined</span>' : `<button class="btn sm" style="background:var(--blue);color:#fff" onclick="event.stopPropagation();joinGroup(${x.id})">${t('join')}</button>`}</div>`).join('')
-      : '<div class="empty">'+emptyIcon('users')+'There are no public groups yet.<br>Choose a category and create the first group!</div>'}
+      : '<div class="empty">'+emptyIcon('groups')+'There are no public groups yet.<br>Choose a category and create the first group!</div>'}
     <h2 class="sec">${t('suggestedPeople')}</h2>
-    ${p.users.slice(0, 8).map((u) => userRow(u)).join('') || '<div class="empty">'+emptyIcon('users')+'There are no other users yet.<br>Share the app link with your friends so they can join with Google!</div>'}
+    ${p.users.slice(0, 8).map((u) => userRow(u)).join('') || '<div class="empty">'+emptyIcon('groups')+'There are no other users yet.<br>Share the app link with your friends so they can join with Google!</div>'}
   </div>`, 'discover');
 }
 window.showDiscover = showDiscover;
@@ -556,24 +622,24 @@ async function openChat(convId) {
     : `<span class="avatar sm" style="background:linear-gradient(135deg,#168BFF,#0a0f1e);display:grid">${esc(conv.avatarEmoji)}</span>`;
   setScreen(`
     <div class="chat-head">
-      <button class="icon-btn" onclick="showHome()">${I('back')}</button>${av}
+      <button class="icon-btn" onclick="showHome()" aria-label="Back">${I('back')}</button>${av}
       <div style="flex:1;min-width:0"><b class="ellipsis" style="display:block">${esc(conv.title)}</b>
       <span class="small muted">${sub}</span></div>
-      <button class="icon-btn call-btn" onclick="startCall('voice')" aria-label="${conv.type === 'group' ? 'Start group voice call' : 'Start voice call'}" title="${conv.type === 'group' ? 'Group voice call' : 'Voice call'}">${I('phone', 21)}</button>
-      <button class="icon-btn call-btn" onclick="startCall('video')" aria-label="${conv.type === 'group' ? 'Start group video call' : 'Start video call'}" title="${conv.type === 'group' ? 'Group video call' : 'Video call'}">${I('videoCall', 22)}</button>
-      ${conv.type === 'group' ? `<button class="icon-btn" onclick="groupInfo(${conv.id})">${I('info')}</button>` : ''}
+      <button class="icon-btn call-btn upcoming" onclick="showCallingUpcoming('voice')" aria-label="${esc(t('voiceCall'))} — ${esc(t('upcoming'))}" title="${esc(t('voiceCall'))} — ${esc(t('upcoming'))}">${I('voiceCall', 21)}<span class="upcoming-badge">${esc(t('upcoming'))}</span></button>
+      <button class="icon-btn call-btn upcoming" onclick="showCallingUpcoming('video')" aria-label="${esc(t('videoCall'))} — ${esc(t('upcoming'))}" title="${esc(t('videoCall'))} — ${esc(t('upcoming'))}">${I('videoCall', 22)}<span class="upcoming-badge">${esc(t('upcoming'))}</span></button>
+      ${conv.type === 'group' ? `<button class="icon-btn" onclick="groupInfo(${conv.id})" aria-label="Group info">${I('info')}</button>` : ''}
     </div>
-    <div class="messages" id="messages"><div class="empty">${t('loading')}</div></div>
+    <div class="messages" id="messages">${loadingState()}</div>
     <div class="typing" id="typing"></div>
     <div id="reply-bar"></div>
     <div class="composer">
-      <button class="round-btn" onclick="showAttachSheet()" aria-label="Attach">${I('clip')}</button>
+      <button class="round-btn" onclick="showAttachSheet()" aria-label="${esc(t('attach'))}">${I('attach')}</button>
       <input id="msg-input" placeholder="${t('typeMessage')}" autocomplete="off"
         onkeydown="if(event.key==='Enter')sendText()" oninput="sendTyping()">
       <button class="round-btn gif-btn" onclick="showGifPicker()" title="Send a GIF" aria-label="Send a GIF">${I('gif', 26)}</button>
-      <button class="round-btn" onclick="showEmojiPicker()" aria-label="Emoji">${I('smile')}</button>
-      <button class="round-btn" id="mic-btn" onclick="toggleVoice()" aria-label="Voice note">${I('mic')}</button>
-      <button class="send-btn" onclick="sendText()" aria-label="Send">${I('send')}</button>
+      <button class="round-btn" onclick="showEmojiPicker()" aria-label="${esc(t('emoji'))}">${I('emoji')}</button>
+      <button class="round-btn" id="mic-btn" onclick="toggleVoice()" aria-label="${esc(t('voiceMessage'))}">${I('voiceMessage')}</button>
+      <button class="send-btn" onclick="sendText()" aria-label="${esc(t('send'))}">${I('send')}</button>
     </div>`);
   await loadMessages(true);
   pollTimer = setInterval(() => loadMessages(false), 2000);
@@ -584,7 +650,7 @@ async function loadMessages(first) {
   try {
     const d = await api(`/api/conversations/${currentConv.id}/messages?after=${first ? 0 : lastMsgId}`);
     const box = $('#messages'); if (!box) return;
-    if (first) box.innerHTML = d.messages.length ? '' : '<div class="empty">'+emptyIcon('message')+'Send the first message!</div>';
+    if (first) box.innerHTML = d.messages.length ? '' : '<div class="empty">'+emptyIcon('chats')+'Send the first message!</div>';
     for (const m of d.messages) { box.insertAdjacentHTML('beforeend', msgHtml(m)); lastMsgId = Math.max(lastMsgId, m.id); }
     if (d.messages.length || first) box.scrollTop = box.scrollHeight;
     const t = $('#typing');
@@ -601,7 +667,7 @@ function msgHtml(m) {
   else if (m.type === 'sticker') inner += `<div class="sticker-big">${esc(m.text)}</div>`;
   else if ((m.type === 'image' || m.type === 'gif') && m.attachment) inner += `<img src="${m.attachment.url}" loading="lazy">${m.text ? `<div>${esc(m.text)}</div>` : ''}`;
   else if (m.type === 'video' && m.attachment) inner += `<video src="${m.attachment.url}" controls playsinline></video>${m.text ? `<div>${esc(m.text)}</div>` : ''}`;
-  else if (m.type === 'audio' && m.attachment) inner += `<div>Voice message</div><audio src="${m.attachment.url}" controls></audio>`;
+  else if (m.type === 'audio' && m.attachment) inner += `<div>${I('voiceMessage',16)} Voice message</div><audio src="${m.attachment.url}" controls></audio>`;
   else if (m.type === 'file' && m.attachment) inner += `<div class="file-card"><span class="file-ic">${I('file',26)}</span><div style="flex:1;min-width:0"><b class="ellipsis" style="display:block">${esc(m.attachment.filename)}</b><span class="small">${(m.attachment.size / 1024).toFixed(1)} KB</span></div><a href="${m.attachment.url}" download aria-label="Download">${I('download',22)}</a></div>${m.text ? `<div>${esc(m.text)}</div>` : ''}`;
   else if (m.type === 'location') inner += `<div>${I('pin',18)} <b>${esc(m.meta.label || 'Location')}</b><br><a href="https://maps.google.com/?q=${m.meta.lat},${m.meta.lng}" target="_blank" rel="noopener">Open in Google Maps</a></div>`;
   else if (m.type === 'contact') inner += `<div class="file-card"><span class="file-ic">${I('user',26)}</span><div><b>${esc(m.meta.name)}</b><br><a href="tel:${esc(m.meta.phone)}">${esc(m.meta.phone)}</a></div></div>`;
@@ -624,7 +690,7 @@ window.msgMenu = (id, mine, text) => {
 };
 window.setReply = (id, text) => {
   replyTo = id; closeSheet();
-  $('#reply-bar').innerHTML = `<div class="reply-bar">${I('reply',18)} <span style="flex:1" class="ellipsis">${esc(text)}</span><button class="icon-btn" onclick="cancelReply()">${I('x',18)}</button></div>`;
+  $('#reply-bar').innerHTML = `<div class="reply-bar">${I('reply',18)} <span style="flex:1" class="ellipsis">${esc(text)}</span><button class="icon-btn" onclick="cancelReply()" aria-label="Cancel reply">${I('x',18)}</button></div>`;
   $('#msg-input')?.focus();
 };
 window.cancelReply = () => { replyTo = null; $('#reply-bar').innerHTML = ''; };
@@ -660,14 +726,14 @@ window.sendText = async () => {
 // ---------- Attachments ----------
 function showAttachSheet() {
   const items = [
-    ['image', 'Gallery', "pickFile('image/*','image')"], ['camera', 'Camera', "pickFile('image/*','image',true)"],
+    ['gallery', 'Gallery', "pickFile('image/*','image')"], ['camera', 'Camera', "pickFile('image/*','image',true)"],
     ['video', 'Video', "pickFile('video/*','video')"], ['music', 'Audio', "pickFile('audio/*','audio')"],
     ['file', 'Document', "pickFile('*/*','file')"], ['pin', 'Location', 'sendLocation()'],
     ['user', 'Contact', 'showContactForm()'], ['poll', 'Poll', 'showPollForm()'],
     ['gif', 'GIF', 'showGifPicker()'], ['sticker', 'Stickers', 'showStickers()'],
   ];
   sheet(`<div style="display:flex;align-items:center"><h2 class="sec" style="flex:1;margin:0">${t('sendMedia')}</h2>
-    <button class="icon-btn" onclick="closeSheet()">${I('x')}</button></div>
+    <button class="icon-btn" onclick="closeSheet()" aria-label="Close">${I('x')}</button></div>
     <div class="media-grid">${items.map(([ic, label, fn]) => `<div class="media-item" onclick="${fn}"><span class="ic">${I(ic,28)}</span>${label}</div>`).join('')}</div>
     <p class="small muted center" style="margin-top:14px">Max file size: 15MB</p>
     <input type="file" id="attach-file" hidden>`);
@@ -740,7 +806,7 @@ const GIF_PACK = [
 let gifCat = 'All';
 function showGifPicker() {
   sheet(`<div style="display:flex;align-items:center"><h2 class="sec" style="flex:1;margin:0">Send a GIF</h2>
-    <button class="icon-btn" onclick="closeSheet()">${I('x')}</button></div>
+    <button class="icon-btn" onclick="closeSheet()" aria-label="Close">${I('x')}</button></div>
     <input id="gif-search" placeholder="Search GIFs... (king, fire, heart)" style="margin-top:12px" oninput="renderGifs()">
     <div class="chips" style="margin-top:12px" id="gif-cats">
       ${['All', 'Reactions', 'Love', 'Party', 'Gaming'].map((c) => `<span class="chip ${gifCat === c ? 'active' : ''}" data-cat="${c}" onclick="pickGifCat('${c}')">${c}</span>`).join('')}
@@ -764,7 +830,7 @@ window.renderGifs = () => {
   const grid = $('#gif-grid'); if (!grid) return;
   grid.innerHTML = list.length
     ? list.map((g) => `<div class="gif-item" onclick="sendGif('${g.file}')"><img src="/assets/gifs/${g.file}.gif" alt="${esc(g.name)}" loading="lazy"><div>${esc(g.name)}</div></div>`).join('')
-    : '<div class="empty" style="grid-column:1/-1">No GIFs found for that search.<br>You can upload your own GIF below.</div>';
+    : '<div class="empty" style="grid-column:1/-1">'+emptyIcon('gif')+'No GIFs found for that search.<br>You can upload your own GIF below.</div>';
 };
 window.sendGif = async (file) => {
   closeSheet(); toast('Sending GIF...');
@@ -795,7 +861,7 @@ window.toggleVoice = async () => {
     recorder.ondataavailable = (e) => recChunks.push(e.data);
     recorder.onstop = async () => {
       stream.getTracks().forEach((t) => t.stop());
-      if (btn) btn.innerHTML = I('mic');
+      if (btn) btn.innerHTML = I('voiceMessage');
       const blob = new Blob(recChunks, { type: recorder.mimeType || 'audio/webm' });
       const file = new File([blob], 'voice-note.webm', { type: blob.type });
       try { const data = await readFileB64(file); await sendPayload({ type: 'audio', text: '', file: data }); toast('Voice note sent'); }
@@ -820,12 +886,12 @@ window.leaveGroup = async (id) => { await post(`/api/groups/${id}/leave`); close
 async function showNotifications() {
   stopPolling();
   const d = await api('/api/notifications');
-  setScreen(`<div class="screen"><div class="topbar"><button class="icon-btn" onclick="showHome()">${I('back')}</button>
+  setScreen(`<div class="screen"><div class="topbar"><button class="icon-btn" onclick="showHome()" aria-label="Back">${I('back')}</button>
     <h1 class="title" style="flex:1">${t('notifications')}</h1></div>
     ${d.notifications.length ? d.notifications.map((n) => `<div class="card" style="margin-bottom:10px;${n.isRead ? 'opacity:.65' : 'border-color:rgba(165,255,0,.45)'}">
       <b>${esc(n.title)}</b><div class="muted small" style="margin-top:3px">${esc(n.body)}</div>
       <div class="muted small" style="margin-top:5px">${fmtTime(n.createdAt)}</div></div>`).join('')
-      : '<div class="empty">'+emptyIcon('bell')+'No notifications yet.</div>'}
+      : '<div class="empty">'+emptyIcon('notifications')+'No notifications yet.</div>'}
   </div>`, 'home');
   post('/api/notifications/read').catch(() => {});
 }
@@ -835,12 +901,14 @@ async function showProfile() {
   const [stats, f] = await Promise.all([api('/api/stats'), api('/api/friends')]);
   setScreen(`<div class="screen">
     <div class="topbar"><h1 class="title" style="flex:1">${t('profile')}</h1>
-      <button class="icon-btn" onclick="showNotifications()">${I('bell')}${stats.unreadNotifs ? `<span class="badge">${stats.unreadNotifs}</span>` : ''}</button>
-      <button class="icon-btn" onclick="showSettings()">${I('settings')}</button></div>
+      <button class="icon-btn" onclick="showNotifications()" aria-label="${esc(t('notifications'))}">${I('notifications')}${stats.unreadNotifs ? `<span class="badge">${stats.unreadNotifs}</span>` : ''}</button>
+      <button class="icon-btn" onclick="showSettings()" aria-label="${esc(t('settings'))}">${I('settings')}</button></div>
     <div class="center" style="margin:10px 0 18px">
       <div style="display:flex;justify-content:center">${avatarHtml(me, 'lg')}</div>
-      <h2 style="margin-top:12px">${esc(me.displayName || me.username)} <span class="lime">${I('check',18)}</span></h2>
+      <h2 style="margin-top:12px">${esc(me.displayName || me.username)} ${verifiedBadge(me,20)}</h2>
       <p class="muted">@${esc(me.username)}${me.bio ? ' • ' + esc(me.bio) : ''}</p>
+      ${me.isAdmin ? `<p style="margin-top:8px"><span class="vip-chip">${I('vip',16)} ${esc(t('vip'))}</span></p>` : ''}
+      <div class="presence-picker" role="group" aria-label="${esc(t('presence'))}">${PRESENCE.map((v) => `<button class="chip presence-chip ${presenceOf(me) === v ? 'active' : ''}" onclick="setPresence('${v}')" aria-pressed="${presenceOf(me) === v}"><span class="presence-txt presence-${v}">${I(v,16)}</span> ${esc(presenceLabel(v))}</button>`).join('')}</div>
       <p style="margin-top:8px"><b>${stats.friends}</b> <span class="muted">${t('friends').toLowerCase()}</span> &nbsp;•&nbsp; <b>${stats.groups}</b> <span class="muted">${t('groups').toLowerCase()}</span> &nbsp;•&nbsp; <b>${stats.chats}</b> <span class="muted">${t('chats').toLowerCase()}</span></p>
       <div style="height:14px"></div>
       <button class="btn" style="max-width:280px;margin:0 auto" onclick="showProfileSetup(true)">${I('edit',17)} ${t('editProfile')}</button>
@@ -852,7 +920,7 @@ async function showProfile() {
     </div>
     <h2 class="sec">${t('friends')}</h2>
     ${f.friends.length ? f.friends.map((u) => userRow(u, `<button class="btn sm" onclick="startDirect(${u.id})">Chat</button>`)).join('')
-      : '<div class="empty">'+emptyIcon('users')+'No friends yet.</div>'}
+      : '<div class="empty">'+emptyIcon('groups')+'No friends yet.</div>'}
   </div>`, 'profile');
 }
 window.showProfile = showProfile;
@@ -860,20 +928,24 @@ async function showSettings() {
   stopPolling();
   const stats = await api('/api/stats');
   setScreen(`<div class="screen">
-    <div class="topbar"><button class="icon-btn" onclick="showProfile()">${I('back')}</button><h1 class="title">${t('settings')}</h1></div>
+    <div class="topbar"><button class="icon-btn" onclick="showProfile()" aria-label="Back">${I('back')}</button><h1 class="title">${t('settings')}</h1></div>
     <div class="row" onclick="showProfileSetup(true)">${avatarHtml(me)}
       <div class="grow"><b>${esc(me.displayName || me.username)}</b>
       <div class="muted small">@${esc(me.username)}${me.email ? ' • ' + esc(me.email) : ''}</div></div><span class="chev muted">${I('chev',18)}</span></div>
     <div style="height:10px"></div>
-    <div class="menu-item"><span class="ic">${I('bell')}</span>${t('notifications')}
-      <span class="switch ${me.notifEnabled ? 'on' : ''}" onclick="toggleSetting('notif',this)"></span></div>
-    <div class="menu-item" onclick="privacySheet()"><span class="ic">${I('shield')}</span>${t('privacy')}
+    <div class="menu-item"><span class="ic">${I('notifications')}</span>${t('notifications')}
+      <span class="switch ${me.notifEnabled ? 'on' : ''}" role="switch" aria-checked="${!!me.notifEnabled}" aria-label="${esc(t('notifications'))}" onclick="toggleSetting('notif',this)"></span></div>
+    <div class="menu-item" onclick="presenceSheet()"><span class="ic">${I(presenceOf(me))}</span>${t('presence')}
+      <span class="muted small" style="margin-left:auto">${esc(presenceLabel(presenceOf(me)))}</span><span class="chev">${I('chev',18)}</span></div>
+    <div class="menu-item" onclick="privacySheet()"><span class="ic">${I('privacy')}</span>${t('privacy')}
       <span class="muted small" style="margin-left:auto">${me.privacyMsg === 'everyone' ? 'Everyone can message you' : 'Only friends can message you'}</span><span class="chev">${I('chev',18)}</span></div>
+    <div class="menu-item" onclick="avatarPrivacySheet()"><span class="ic">${I('gallery')}</span>${t('profilePhotoPrivacy')}
+      <span class="muted small" style="margin-left:auto">${esc(t({ everyone: 'everyone', friends: 'friendsOnly', nobody: 'nobody' }[me.avatarPrivacy] || 'everyone'))}</span><span class="chev">${I('chev',18)}</span></div>
     <div class="menu-item"><span class="ic">${I(me.theme === 'light' ? 'sun' : 'moon')}</span>${t('appearance')} — ${me.theme === 'light' ? t('lightMode') : t('darkMode')}
-      <span class="switch ${me.theme !== 'light' ? 'on' : ''}" title="Dark mode on/off" onclick="toggleTheme(this)"></span></div>
+      <span class="switch ${me.theme !== 'light' ? 'on' : ''}" role="switch" aria-checked="${me.theme !== 'light'}" aria-label="${esc(t('darkMode'))}" title="Dark mode on/off" onclick="toggleTheme(this)"></span></div>
         <div class="menu-item" onclick="languageSheet()"><span class="ic">${I('globe')}</span>${t('language')}
       <span class="muted small" style="margin-left:auto">${esc(kcLangName(kcLang))}</span><span class="chev">${I('chev',18)}</span></div>
-    <div class="menu-item" onclick="changePasswordSheet()"><span class="ic">${I('lock')}</span>${t('changePassword')}<span class="chev">${I('chev',18)}</span></div>
+    <div class="menu-item" onclick="changePasswordSheet()"><span class="ic">${I('security')}</span>${t('changePassword')}<span class="chev">${I('chev',18)}</span></div>
     ${me.isAdmin ? '<div class="menu-item" onclick="location.href=\'/admin.html\'"><span class="ic">'+I('crown')+'</span>Owner Panel<span class="muted small" style="margin-left:auto">Users, statistics and permissions</span><span class="chev">'+I('chev',18)+'</span></div>' : ''}
     <div class="menu-item" onclick="helpSheet()"><span class="ic">${I('help')}</span>${t('help')}<span class="chev">${I('chev',18)}</span></div>
     <div class="menu-item" onclick="aboutSheet()"><span class="ic">${I('info')}</span>${t('about')}<span class="chev">${I('chev',18)}</span></div>
@@ -912,7 +984,7 @@ window.renderLanguages = (q) => {
   const list = KC_LANGS.filter((l) => !query || l.name.toLowerCase().includes(query) || l.native.toLowerCase().includes(query) || l.code === query);
   const el = $('#lang-list'); if (!el) return;
   el.innerHTML = list.length ? list.map((l) => `<div class="menu-item" onclick="setLanguage('${l.code}')"><span class="ic">${I('globe')}</span><span>${esc(l.native)}<br><span class="muted small">${esc(l.name)}</span></span>${kcLang === l.code ? '<span class="lime" style="margin-left:auto">'+I('check',18)+'</span>' : ''}</div>`).join('')
-    : '<div class="empty">No language found.</div>';
+    : '<div class="empty">'+emptyIcon('search')+'No language found.</div>';
 };
 window.setLanguage = async (code) => {
   applyLanguage(code);
@@ -920,15 +992,33 @@ window.setLanguage = async (code) => {
   closeSheet(); toast(kcLangName(code)); showSettings();
 };
 window.privacySheet = () => sheet(`<h2 class="sec" style="margin-top:0">Privacy — who can message you?</h2>
-  <div class="menu-item" onclick="setPrivacy('friends')"><span class="ic">${I('users')}</span>Friends only ${me.privacyMsg === 'friends' ? '<span class="lime" style="margin-left:auto">'+I('check',18)+'</span>' : ''}</div>
+  <div class="menu-item" onclick="setPrivacy('friends')"><span class="ic">${I('friends')}</span>Friends only ${me.privacyMsg === 'friends' ? '<span class="lime" style="margin-left:auto">'+I('check',18)+'</span>' : ''}</div>
   <div class="menu-item" onclick="setPrivacy('everyone')"><span class="ic">${I('globe')}</span>Everyone ${me.privacyMsg === 'everyone' ? '<span class="lime" style="margin-left:auto">'+I('check',18)+'</span>' : ''}</div>`);
-window.setPrivacy = async (v) => { const d = await post('/api/settings', { privacyMsg: v }); me = d.user; closeSheet(); toast('Privacy settings saved'); showSettings(); };
+window.setPrivacy = async (v) => { try { const d = await post('/api/settings', { privacyMsg: v }); me = d.user; closeSheet(); toast(t('privacySaved'), 'success'); showSettings(); } catch (e) { toast(e.message, 'error'); } };
+window.avatarPrivacySheet = () => sheet(`<h2 class="sec" style="margin-top:0">${I('privacy',20,true)} ${t('profilePhotoPrivacy')}</h2>
+  <p class="muted small" style="line-height:1.6;margin-bottom:8px">${t('whoCanSeePhoto')}</p>
+  ${[['everyone','globe','everyone'],['friends','friends','friendsOnly'],['nobody','privacy','nobody']].map(([v,ic,key]) => `<div class="menu-item" onclick="setAvatarPrivacy('${v}')" aria-label="${esc(t(key))}"><span class="ic">${I(ic)}</span>${t(key)} ${(me.avatarPrivacy || 'everyone') === v ? '<span class="lime" style="margin-left:auto">'+I('check',18)+'</span>' : ''}</div>`).join('')}`);
+window.setAvatarPrivacy = async (v) => {
+  try { const d = await post('/api/settings', { avatarPrivacy: v }); if (d.user) me = d.user; else me.avatarPrivacy = v;
+    closeSheet(); toast(t('privacySaved'), 'success'); showSettings(); }
+  catch (e) { toast(e.message, 'error'); }
+};
+window.presenceSheet = () => sheet(`<h2 class="sec" style="margin-top:0">${t('presence')}</h2>
+  ${PRESENCE.map((v) => `<div class="menu-item" onclick="setPresence('${v}');closeSheet()" aria-label="${esc(presenceLabel(v))}"><span class="ic presence-txt presence-${v}">${I(v)}</span>${esc(presenceLabel(v))} ${presenceOf(me) === v ? '<span class="lime" style="margin-left:auto">'+I('check',18)+'</span>' : ''}</div>`).join('')}`);
+window.setPresence = async (v) => {
+  if (!PRESENCE.includes(v)) return;
+  const prev = me.presence; me.presence = v;
+  try { const d = await post('/api/settings', { presence: v }); if (d.user) me = d.user; else me.presence = v;
+    toast(t('presenceSaved'), 'success');
+    if ($('#app .presence-picker')) showProfile(); else if (document.body.innerHTML.includes(t('settings'))) showSettings();
+  } catch (e) { me.presence = prev; toast(e.message, 'error'); }
+};
 window.helpSheet = () => sheet(`<h2 class="sec" style="margin-top:0">${t('help')}</h2>
   <p class="muted" style="line-height:1.7">• To add a friend, search for their exact username.<br>
   • In a chat, tap the attachment button to send photos, videos, files, polls and your location.<br>
   • Tap a message to reply to it or delete it.<br>
   • Change your language and appearance anytime in Settings.</p>`);
-window.aboutSheet = () => sheet(`<div class="center"><img src="/assets/logo.jpg" style="width:90px;height:90px;border-radius:24px;object-fit:cover">
+window.aboutSheet = () => sheet(`<div class="center">${crownImg('width:90px;height:90px;border-radius:24px;object-fit:cover')}
   <h2 class="sec">KING Chat v1.3.0</h2><p class="muted">Connect • Chat • Share<br>A premium chat app for you and your friends.</p></div>`);
 window.doLogout = async () => { stopIncomingCallPolling(); cleanupCall(); await post('/api/auth/logout'); try { if (window.KingChat && KingChat.clearSession) KingChat.clearSession(); } catch (_) {} me = null; stopPolling(); showAuth(); toast('You have been logged out'); };
 window.deleteAccount = () => sheet(`<h2 class="sec" style="margin-top:0;color:var(--red)">Delete Account?</h2>
@@ -942,7 +1032,7 @@ window.confirmDelete = async () => { stopIncomingCallPolling(); cleanupCall(); a
 function showForgot() {
   stopPolling();
   setScreen(`<div class="screen no-nav">
-    <div class="topbar"><button class="icon-btn" onclick="showAuth()">${I('back')}</button><h1 class="title">${t('forgotPassword')}</h1></div>
+    <div class="topbar"><button class="icon-btn" onclick="showAuth()" aria-label="Back">${I('back')}</button><h1 class="title">${t('forgotPassword')}</h1></div>
     <p class="muted" style="line-height:1.65">Enter the Gmail address linked to your account. We will email you a 6-digit verification code.</p>
     <label class="lbl">Gmail</label>
     <input id="fp-email" type="email" placeholder="you@gmail.com" autocomplete="email">
@@ -1007,6 +1097,18 @@ window.doChangePassword = async () => {
 };
 
 // ---------- Voice & video calls (real WebRTC mesh) ----------
+// V3.0: calling is UPCOMING. Engine below stays ready but the UI gate keeps
+// every entry point closed: no call starts, no incoming-call screen opens.
+const CALLING_ENABLED = false;
+window.showCallingUpcoming = (type) => {
+  sheet(`<div class="center upcoming-call">
+    ${stateArt('empty', 92)}
+    <h2 class="sec" style="margin:14px 0 6px">${esc(t('callingComingSoon'))}</h2>
+    <p class="muted" style="line-height:1.65">${esc(t('callingComingSoonSub'))}</p>
+    <p style="margin:16px 0"><span class="upcoming-pill">${I(type === 'video' ? 'videoCall' : 'voiceCall', 16)} ${esc(t(type === 'video' ? 'videoCall' : 'voiceCall'))} • ${esc(t('upcoming'))}</span></p>
+    <button class="btn" onclick="closeSheet()">${esc(t('gotIt'))}</button>
+  </div>`);
+};
 const RTC_CONFIG = { iceServers: [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
@@ -1087,6 +1189,7 @@ function stopRingtone() {
 
 // Incoming-call polling (every 2s while logged in)
 function startIncomingCallPolling() {
+  if (!CALLING_ENABLED) return; // upcoming: never poll / never open a call screen
   if (incomingTimer || !me) return;
   checkIncomingCalls();
   incomingTimer = setInterval(checkIncomingCalls, 2000);
@@ -1096,13 +1199,17 @@ function stopIncomingCallPolling() {
   stopRingtone(); incomingCall = null;
 }
 async function checkIncomingCalls() {
-  if (!me || callState) return; // already in a call: do not interrupt
+  if (!CALLING_ENABLED || !me || callState) return; // already in a call: do not interrupt
   let d;
   try { d = await api('/api/calls/incoming'); } catch (_) { return; }
   const calls = (d.calls || []).filter((c) => c && !isEndedState(c.state));
   if (calls.length) {
     if (!incomingCall || incomingCall.id !== calls[0].id) showIncomingCall(calls[0]);
-    else incomingCall = calls[0];
+    else {
+      const prevAv = incomingCall.caller && incomingCall.caller.avatarUrl;
+      incomingCall = calls[0];
+      if ((calls[0].caller && calls[0].caller.avatarUrl) !== prevAv) { const since = incomingSince; showIncomingCall(calls[0]); incomingSince = since; }
+    }
     if (Date.now() - incomingSince > 60000) closeIncomingCall(); // caller gave up / timed out
   } else if (incomingCall) {
     closeIncomingCall();
@@ -1111,6 +1218,7 @@ async function checkIncomingCalls() {
 }
 function closeIncomingCall() { incomingCall = null; stopRingtone(); removeCallRoot(); }
 function showIncomingCall(call) {
+  if (!CALLING_ENABLED) return;
   incomingCall = call; incomingSince = Date.now();
   const caller = call.caller || (participantsOf(call).find((p) => p.user && p.user.id === call.callerId) || {}).user || {};
   const isGroup = participantsOf(call).length > 2;
@@ -1121,11 +1229,12 @@ function showIncomingCall(call) {
       <div class="call-avatar-pulse">${callAvatarHtml(caller, 'xl')}</div>
       <h2 class="call-name">${esc(caller.displayName || caller.username || 'KING Chat user')}</h2>
       <p class="call-sub">${caller.username ? '@' + esc(caller.username) + ' • KING ID' : 'KING Chat'}${isGroup ? ` • ${participantsOf(call).length} participants` : ''}</p>
+      <p class="call-sub">${presenceOf(caller) !== 'offline' ? `<span class="presence-txt presence-${presenceOf(caller)}">${I(presenceOf(caller),14)} ${esc(presenceLabel(presenceOf(caller)))}</span>` : ''} ${isVerified(caller) ? `<span class="verified-ic">${I('verified',16,true)}</span> ${esc(t('verified'))}` : ''}</p>
       <p class="call-status">${isGroup ? esc(caller.displayName || caller.username || 'Someone') + ' is inviting you to a group ' + typeLabel : 'Incoming ' + typeLabel + '…'}</p>
     </div>
     <div class="call-actions">
-      <div class="call-action"><button class="call-round decline" onclick="declineIncomingCall()" aria-label="Decline call"><span class="end-ic">${I('phone', 30)}</span></button><span>Decline</span></div>
-      <div class="call-action"><button class="call-round accept" onclick="acceptIncomingCall()" aria-label="Accept call">${I(call.type === 'video' ? 'videoCall' : 'phone', 30)}</button><span>Accept</span></div>
+      <div class="call-action"><button class="call-round decline" onclick="declineIncomingCall()" aria-label="Decline call"><span class="end-ic">${I('decline', 30)}</span></button><span>Decline</span></div>
+      <div class="call-action"><button class="call-round accept" onclick="acceptIncomingCall()" aria-label="Accept call">${I(call.type === 'video' ? 'videoCall' : 'accept', 30)}</button><span>Accept</span></div>
     </div>
   </div>`;
   startRingtone();
@@ -1195,6 +1304,7 @@ function addLocalTracks(peer) {
 
 // Start a call from the open chat (DM = userId, group = convId)
 window.startCall = async (type) => {
+  if (!CALLING_ENABLED) { showCallingUpcoming(type); return; }
   if (!me || !currentConv) return;
   if (callState) return toast('You are already in a call.');
   if (incomingCall) return toast('Please answer or decline the incoming call first.');
@@ -1220,6 +1330,7 @@ function beginCallSession(call, opts) {
     pollTimer: null, tickTimer: null, pollInFlight: false, pollFailures: 0, lastSignature: '',
   };
   renderCall(true);
+  callState.levelTimer = setInterval(updateSpeaking, 180);
   callState.pollTimer = setInterval(pollCallTick, 700);
   callState.tickTimer = setInterval(updateCallClock, 500);
   pollCallTick();
@@ -1428,7 +1539,8 @@ function callSignature() {
   return JSON.stringify([
     callPhase(), callState.call.type, callState.isGroup, callState.muted, callState.cameraOff, callState.speakerOn,
     !!callState.connectedAtLocal, trackSig(callState.localStream),
-    peerParticipants().map((p) => `${p.user.id}:${p.state}:${trackSig((callState.peers.get(p.user.id) || {}).remoteStream)}`),
+    peerParticipants().map((p) => `${p.user.id}:${p.state}:${p.user.avatarUrl || ''}:${presenceOf(p.user)}:${isVerified(p.user) ? 1 : 0}:${trackSig((callState.peers.get(p.user.id) || {}).remoteStream)}`),
+    me.avatarUrl || '',
   ]);
 }
 function controlBtn(action, icon, label, cls = '') {
@@ -1436,10 +1548,10 @@ function controlBtn(action, icon, label, cls = '') {
 }
 function callControlsHtml() {
   const phase = callPhase();
-  const endBtn = controlBtn('endCall()', `<span class="end-ic">${I('phone', 28)}</span>`, callState.isGroup && callState.connectedAtLocal ? 'Leave' : 'End', 'decline');
+  const endBtn = controlBtn('endCall()', `<span class="end-ic">${I('endCall', 28)}</span>`, callState.isGroup && callState.connectedAtLocal ? 'Leave' : 'End', 'decline');
   if (phase === 'outgoing') return `<div class="call-actions">${endBtn}</div>`;
-  const muteBtn = controlBtn('toggleCallMute()', I(callState.muted ? 'micOff' : 'mic', 26), callState.muted ? 'Unmute' : 'Mute', callState.muted ? 'off' : '');
-  const speakerBtn = controlBtn('toggleCallSpeaker()', I(callState.speakerOn ? 'speaker' : 'speakerOff', 26), 'Speaker', callState.speakerOn ? 'on' : '');
+  const muteBtn = controlBtn('toggleCallMute()', I(callState.muted ? 'mute' : 'microphone', 26), callState.muted ? 'Unmute' : 'Mute', callState.muted ? 'off' : '');
+  const speakerBtn = controlBtn('toggleCallSpeaker()', I(callState.speakerOn ? 'speaker' : 'speakerOff', 26), callState.speakerOn ? 'Speaker' : 'Earpiece', callState.speakerOn ? 'on' : '');
   if (callState.call.type === 'video') {
     const camBtn = controlBtn('toggleCallCamera()', I(callState.cameraOff ? 'cameraOff' : 'videoCall', 26), callState.cameraOff ? 'Camera on' : 'Camera off', callState.cameraOff ? 'off' : '');
     const switchBtn = controlBtn('switchCallCamera()', I('switchCamera', 26), 'Flip');
@@ -1467,7 +1579,7 @@ function renderCall(force = false) {
     body = `<div class="call-screen group">
       <div class="call-head-bar"><div><b>${esc(callState.title || 'Group call')}</b>
         <div class="call-sub" id="call-status">${esc(callStatusText())}</div></div>
-        <span class="call-kicker">${I(call.type === 'video' ? 'videoCall' : 'phone', 16, true)} ${typeLabel}</span></div>
+        <span class="call-kicker">${I(call.type === 'video' ? 'videoCall' : 'voiceCall', 16, true)} ${typeLabel}</span></div>
       <div class="call-grid">${tiles.map((t) => {
         const peer = t.self ? null : callState.peers.get(t.user.id);
         const live = t.self ? !!(callState.localStream && callState.localStream.getVideoTracks().length && !callState.cameraOff) : remoteVideoLive(peer);
@@ -1475,14 +1587,15 @@ function renderCall(force = false) {
           ? peer.remoteStream.getAudioTracks()[0].muted : false;
         const stateLabel = t.self ? (callState.muted ? 'Muted' : 'You')
           : isAcceptedState(t.state) ? (remoteMuted ? 'Muted' : '') : (t.state || 'Ringing');
-        return `<div class="call-tile">
+        return `<div class="call-tile" data-call-tile="${t.user.id}">
           ${call.type === 'video' && live
             ? (t.self ? '<video id="call-local-video" autoplay playsinline muted></video>'
                       : `<video data-remote-video="${t.user.id}" autoplay playsinline></video>`)
             : callAvatarHtml(t.user, 'md')}
           ${!t.self && call.type !== 'video' ? `<audio data-remote-audio="${t.user.id}" autoplay></audio>` : ''}
           <div class="call-tile-name">${esc(t.self ? 'You' : (t.user.displayName || t.user.username || ''))}
-            ${(t.self && callState.muted) || remoteMuted ? `<span class="call-tile-mute">${I('micOff', 14)}</span>` : ''}
+            ${(t.self && callState.muted) || remoteMuted ? `<span class="call-tile-mute" title="Muted" aria-label="Muted">${I('mute', 14)}</span>` : ''}
+            ${call.type === 'video' ? `<span class="call-tile-video" title="${live ? 'Camera on' : 'Camera off'}" aria-label="${live ? 'Camera on' : 'Camera off'}">${I(live ? 'videoCall' : 'cameraOff', 14)}</span>` : ''}
             ${stateLabel && stateLabel !== 'You' ? `<span class="call-tile-state">${esc(stateLabel)}</span>` : ''}</div>
         </div>`;
       }).join('')}</div>
@@ -1509,10 +1622,11 @@ function renderCall(force = false) {
     const peerUser = primaryPeer() || {};
     body = `<div class="call-screen voice">
       <div class="call-top">
-        <div class="call-kicker">${I(call.type === 'video' ? 'videoCall' : 'phone', 18, true)} ${typeLabel}</div>
-        <div class="${phase === 'outgoing' ? 'call-avatar-pulse' : ''}">${callAvatarHtml(peerUser, 'xl')}</div>
+        <div class="call-kicker">${I(call.type === 'video' ? 'videoCall' : 'voiceCall', 18, true)} ${typeLabel}</div>
+        <div class="${phase === 'outgoing' ? 'call-avatar-pulse' : 'call-avatar-ring'}" data-call-tile="${peerUser.id || ''}">${callAvatarHtml(peerUser, 'xl')}</div>
         <h2 class="call-name">${esc(peerUser.displayName || peerUser.username || callState.title || 'KING Chat')}</h2>
-        ${peerUser.username ? `<p class="call-sub">@${esc(peerUser.username)} • KING ID</p>` : ''}
+        ${peerUser.username ? `<p class="call-sub">@${esc(peerUser.username)} • KING ID ${verifiedBadge(peerUser,16)}</p>` : ''}
+        ${presenceOf(peerUser) !== 'offline' ? `<p class="call-sub"><span class="presence-txt presence-${presenceOf(peerUser)}">${I(presenceOf(peerUser),14)} ${esc(presenceLabel(presenceOf(peerUser)))}</span></p>` : ''}
         <p class="call-status" id="call-status">${esc(callStatusText())}</p>
       </div>
       ${peerUser.id ? `<audio data-remote-audio="${peerUser.id}" autoplay></audio>` : ''}
@@ -1522,8 +1636,38 @@ function renderCall(force = false) {
   root.innerHTML = body;
   attachCallStreams();
 }
+function ensureAnalyser(id, stream) {
+  if (!callState || !stream || !stream.getAudioTracks().length) return;
+  callState.analysers = callState.analysers || new Map();
+  const prev = callState.analysers.get(id);
+  if (prev && prev.stream === stream) return;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    callState.audioCtx = callState.audioCtx || new AC();
+    if (callState.audioCtx.state === 'suspended') callState.audioCtx.resume().catch(() => {});
+    const src = callState.audioCtx.createMediaStreamSource(stream);
+    const analyser = callState.audioCtx.createAnalyser();
+    analyser.fftSize = 512;
+    src.connect(analyser); // analysis only; playback stays on the <audio>/<video> element
+    callState.analysers.set(id, { stream, analyser, data: new Uint8Array(analyser.fftSize) });
+  } catch (_) { /* speaking highlight is best-effort */ }
+}
+function updateSpeaking() {
+  if (!callState || !callState.analysers) return;
+  callState.analysers.forEach((entry, id) => {
+    entry.analyser.getByteTimeDomainData(entry.data);
+    let sum = 0;
+    for (let i = 0; i < entry.data.length; i++) { const v = (entry.data[i] - 128) / 128; sum += v * v; }
+    const level = Math.sqrt(sum / entry.data.length);
+    const speaking = level > 0.045 && !(id === me.id && callState.muted);
+    document.querySelectorAll(`[data-call-tile="${id}"]`).forEach((el) => el.classList.toggle('speaking', speaking));
+  });
+}
 function attachCallStreams() {
   if (!callState) return;
+  if (callState.localStream) ensureAnalyser(me.id, callState.localStream);
+  callState.peers.forEach((peer) => { if (peer.remoteStream) ensureAnalyser(peer.user.id, peer.remoteStream); });
   const local = $('#call-local-video');
   if (local && callState.localStream && local.srcObject !== callState.localStream) {
     local.srcObject = callState.localStream;
@@ -1647,6 +1791,8 @@ function cleanupCall() {
   stopRingtone();
   try { if (window.KingAndroid && KingAndroid.setKeepScreenOn) KingAndroid.setKeepScreenOn(false); if (window.KingAndroid && KingAndroid.setSpeakerphone) KingAndroid.setSpeakerphone(false); } catch (_) {}
   if (callState) {
+    if (callState.levelTimer) clearInterval(callState.levelTimer);
+    if (callState.audioCtx) { try { callState.audioCtx.close(); } catch (_) {} }
     if (callState.pollTimer) clearInterval(callState.pollTimer);
     if (callState.tickTimer) clearInterval(callState.tickTimer);
     callState.peers.forEach((peer) => {
